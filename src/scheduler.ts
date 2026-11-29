@@ -10,6 +10,7 @@ import { join } from 'node:path';
 import { runClaude } from './claude.ts';
 import { contractGate, reportStatus, runChecks } from './checks.ts';
 import { CONTRACTS, LAW, LESSONS, loadConfig } from './config.ts';
+import { discussProblem } from './discuss.ts';
 import { commitAll, diff, ensureWorktree, merge, removeWorktree, repoProblem } from './git.ts';
 import { notify } from './notify.ts';
 import { stopPreview } from './preview.ts';
@@ -263,6 +264,8 @@ async function handleManager(id: string, task: ManagerTask, out: any): Promise<s
       if (!existsSync(expected)) return `契约草稿不在指定路径 ${expected}`;
       const kind = out.kind as ContractKind;
       if (!kind) return 'draft_contract 缺少 kind';
+      const discuss = discussProblem({ discuss_first: o.discuss_first, hasUserAnswer: !!task.payload.user_answer, postProbe: !!task.payload.post_probe, kind });
+      if (discuss) return discuss;
       if (task.payload.post_probe && kind === 'probe') return '探针完成后必须起草交付契约（delivery/small），继续探请用 ask_user 让签字人选出口';
       let taskType = out.task_type as TaskType | undefined;
       if (kind === 'small') {

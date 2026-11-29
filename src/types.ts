@@ -101,6 +101,8 @@ export interface Order {
   pointers?: string;
   repo: string;
   important: boolean;
+  /** 先讨论，不要直接起草：分诊只能探针契约或 ask_user（缺省 = false，老订单无此字段） */
+  discuss_first?: boolean;
 
   task: ManagerTask | null;
   waiting: Waiting | null;

@@ -39,7 +39,7 @@ class Store extends EventEmitter {
     return this.orders.get(id);
   }
 
-  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'title'>): Order {
+  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'discuss_first' | 'title'>): Order {
     const d = new Date();
     const stamp = d.toISOString().slice(0, 10).replaceAll('-', '');
     const seq = this.list().filter((o) => o.id.startsWith(stamp)).length + 1;
