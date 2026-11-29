@@ -14,7 +14,7 @@ const WAIT = lookup('wait');
 const BY = lookup('by');
 const BUSY = new Set(['NEW', 'TRIAGING', 'DISPATCHING', 'WORKING', 'VERIFYING', 'RECONCILING']);
 
-const state = { orders: [], status: null, detail: null, tab: 'contract', route: '', trace: null, dashRange: '7d', dash: null, tr: null };
+const state = { orders: [], status: null, detail: null, tab: 'contract', route: '', trace: null, diff: null, dashRange: '7d', dash: null, tr: null };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -343,6 +343,7 @@ function approvalCard(d) {
     body = `${done ? `<div class="pkg"><b>${t('ap.fa.done')}</b>${esc(done)}</div>` : ''}<div class="q">${t('ap.fa.q', { cold: v.cold ? t('ap.fa.cold', { r: v.cold.pass ? t('ap.fa.cold.pass') : t('ap.fa.cold.fail') }) : '', branch: esc(o.git?.branch) })}</div>
       <ul class="checks">${(v.checks || []).map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${esc(c.name)}</li>`).join('')}</ul>
       ${previewBox(d)}
+      ${o.git ? `<div class="muted"><button type="button" class="btn small" data-tab="diff">${t('df.hint')}</button></div>` : ''}
       <textarea id="a-text" placeholder="${esc(t('ap.fa.ph'))}"></textarea>${pickerHtml('ap')}`;
     actions = `<button class="btn primary" data-act="approve">${t('ap.btn.final.approve')}</button>
       <button class="btn" data-act="reject">${t('ap.btn.final.reject')}</button>`;
@@ -600,13 +601,37 @@ function tabTrace(d) {
   return `<p class="muted">${t('db.loading')}</p>`;
 }
 
+// ---------- 代码改动页签：按需取 /api/orders/:id/diff，订单有更新（updated_at 变）时重取 ----------
+/** patch 逐行分类 + 先转义再拼 HTML（纯函数，可单测） */
+function diffHtml(data) {
+  if (!data || (!data.patch && !data.stat)) return `<p class="muted">${t('df.empty')}</p>`;
+  const cls = (l) => l.startsWith('diff --git') ? 'df-file' : l.startsWith('@@') ? 'df-hunk' : l.startsWith('+++') || l.startsWith('---') || l.startsWith('index ') ? 'df-meta' : l.startsWith('+') ? 'df-add' : l.startsWith('-') ? 'df-del' : 'df-ctx';
+  const lines = String(data.patch || '').split('\n').map((l) => `<div class="df-line ${cls(l)}">${esc(l) || ' '}</div>`).join('');
+  return `<div class="diff">${data.truncated ? `<div class="df-trunc">${t('df.truncated')}</div>` : ''}
+    <div class="eyebrow">${esc(data.branch)}</div><pre class="df-stat">${esc(data.stat)}</pre>
+    <div class="df-patch">${lines}</div></div>`;
+}
+
+function tabDiff(d) {
+  const id = d.order.id, key = `${id}@${d.order.updated_at}`;
+  if (state.diff?.key === key) return diffHtml(state.diff.data);
+  if (state.diff?.loading !== key) {
+    state.diff = { loading: key };
+    api(`/api/orders/${encodeURIComponent(id)}/diff`).then((data) => {
+      state.diff = { key, data };
+      if (state.tab === 'diff' && state.detail?.order?.id === id) { const pane = $('.pane'); if (pane) pane.innerHTML = diffHtml(data); }
+    }).catch((err) => { state.diff = null; toast(err.message, true); });
+  }
+  return `<p class="muted">${t('df.loading')}</p>`;
+}
+
 function renderDetail() {
   const d = state.detail; if (!d) return;
   const o = d.order;
   if (pick.apFor !== o.id) { pick.ap = []; pick.apFor = o.id; } // 换订单：丢掉上一单没发出去的图
   const live = o.manager.running ? t('dt.thinking') : o.status === 'WORKING' ? t('dt.working', { ago: ago(o.runs.at(-1)?.heartbeat_at) }) : '';
-  const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile'), trace: t('tab.trace') };
-  const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile, trace: tabTrace }[state.tab](d);
+  const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile'), trace: t('tab.trace'), diff: t('tab.diff') };
+  const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile, trace: tabTrace, diff: tabDiff }[state.tab](d);
   $('#main').innerHTML = `
     <div class="dh"><div><div class="eyebrow">${t('dt.eyebrow', { id: o.id })}</div><h1>${esc(o.title)}</h1>
       <div class="meta"><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}${o.discuss_first ? `<span>${t('meta.discuss')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>

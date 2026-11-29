@@ -70,6 +70,50 @@ export async function diff(worktree: string, base: string): Promise<string> {
   return git(worktree, 'diff', '--stat', '--patch', `${base}..HEAD`);
 }
 
+export const DIFF_LIMIT = 512000;
+
+export interface BranchDiff {
+  stat: string;
+  patch: string;
+  truncated: boolean;
+  branch: string;
+}
+
+/**
+ * 本单分支相对主线的改动（等价 `git diff <主线>...<分支>`，三点语法即以 merge-base 为起点）。
+ * 只读；在 repo 里按分支名查，不依赖 worktree 目录（worktree 清理后分支仍在）。
+ * 分支名只能来自订单记录，不接受外部输入。分支不存在返回空结果，不抛错。
+ * 禁用 ext-diff / textconv：不执行仓库配置的外部程序。
+ */
+export async function branchDiff(repo: string, branch: string | undefined): Promise<BranchDiff> {
+  const empty: BranchDiff = { stat: '', patch: '', truncated: false, branch: branch ?? '' };
+  if (!branch) return empty;
+  try {
+    await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+  } catch {
+    return empty;
+  }
+  const range = `${await mainBranch(repo)}...${branch}`;
+  const common = ['diff', '--no-color', '--no-ext-diff', '--no-textconv'];
+  const stat = await git(repo, ...common, '--stat', range, '--');
+  let patch: string;
+  let overflow = false;
+  try {
+    const { stdout } = await pexec('git', [...common, '--patch', range, '--'], { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
+    patch = stdout;
+  } catch (e: any) {
+    if (e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw e;
+    patch = String(e.stdout ?? ''); // 超出缓冲区：只取已有部分，随后按上限截断
+    overflow = true;
+  }
+  const buf = Buffer.from(patch, 'utf8');
+  if (buf.length <= DIFF_LIMIT && !overflow) return { stat, patch, truncated: false, branch };
+  let cut = buf.subarray(0, DIFF_LIMIT).toString('utf8');
+  const nl = cut.lastIndexOf('\n');
+  if (nl > 0) cut = cut.slice(0, nl + 1); // 不留半行
+  return { stat, patch: cut, truncated: true, branch };
+}
+
 /** 与主线有冲突：主线一个字没动，冲突交给本单返工解决 */
 export class MergeConflictError extends Error {
   files: string[];
