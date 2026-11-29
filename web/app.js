@@ -148,7 +148,7 @@ function renderNew() {
     <label>${t('new.pointers.label')} <span class="muted">${t('new.pointers.hint')}</span></label>
     <input name="pointers">
     <label class="check"><input type="checkbox" name="important"> ${t('new.important')}</label>
-    <p style="display:flex;gap:8px"><button class="btn primary" type="submit">${t('new.submit')}</button><button class="btn" type="submit" data-draft="1">${t('new.draft')}</button></p>
+    <p style="display:flex;gap:8px"><button class="btn primary" type="submit">${t('new.submit')}</button><button class="btn draft" type="submit" data-draft="1">${t('new.draft')}</button></p>
   </form>`;
   $('#new-form').addEventListener('submit', async (e) => {
     e.preventDefault();
