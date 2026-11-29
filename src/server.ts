@@ -139,6 +139,28 @@ export async function handlePreview(method: string, o: Order | undefined, hostHe
   }
 }
 
+/** 下单页仓库清单：GET 取清单；POST 添加（服务端用 repoProblem 校验，幂等）；DELETE 删除（defaultRepo 不可删，幂等） */
+export async function handleRepos(method: string, rawPath: unknown, defaultRepo = loadConfig().defaultRepo): Promise<{ code: number; body: unknown }> {
+  const list = () => ({ defaultRepo, repos: store.repos() });
+  if (method === 'GET') return { code: 200, body: list() };
+  const path = String(rawPath ?? '').trim();
+  if (!path) return { code: 400, body: { error: '仓库路径必填' } };
+  if (method === 'POST') {
+    const problem = await repoProblem(path);
+    if (problem) return { code: 400, body: { error: problem } };
+    const repos = store.repos();
+    if (path !== defaultRepo && !repos.includes(path)) store.saveRepos([...repos, path]);
+    return { code: 200, body: list() };
+  }
+  if (method === 'DELETE') {
+    if (path === defaultRepo) return { code: 400, body: { error: '默认仓库不可删除' } };
+    const repos = store.repos();
+    if (repos.includes(path)) store.saveRepos(repos.filter((p) => p !== path));
+    return { code: 200, body: list() };
+  }
+  return { code: 405, body: { error: 'method not allowed' } };
+}
+
 async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   const method = req.method ?? 'GET';
   const cfg = loadConfig();
@@ -153,6 +175,16 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
 
   if (path === '/api/status' && method === 'GET') {
     return send(res, 200, { signer: cfg.signerName, defaultRepo: cfg.defaultRepo, runtime: runtimeInfo(), profiles: PROFILE_DESC, maxAttempts: cfg.maxAttempts, maxOrderUsd: cfg.maxOrderUsd });
+  }
+
+  if (path === '/api/repos' && ['GET', 'POST', 'DELETE'].includes(method)) {
+    let p: unknown;
+    if (method !== 'GET') {
+      const b = await readBody(req);
+      p = b.path ?? new URL(req.url ?? '/', 'http://x').searchParams.get('path');
+    }
+    const r = await handleRepos(method, p, cfg.defaultRepo);
+    return send(res, r.code, r.body);
   }
 
   if (path === '/api/orders' && method === 'GET') return send(res, 200, store.list().map(summary));
