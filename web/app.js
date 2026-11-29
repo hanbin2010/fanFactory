@@ -199,7 +199,7 @@ async function loadDetail(id) {
 function splitContract(text) {
   if (text == null) return null;
   const lines = String(text).split('\n');
-  const i = lines.findIndex((l) => /^#{1,4}\s.*签字页/.test(l));
+  const i = lines.findIndex((l) => /^#{1,4}\s+(?:[0-9一二三四五六七八九十]+[.、．)）]\s*)?签字页/.test(l));
   if (i < 0) return null;
   let j = i + 1;
   while (j < lines.length && !/^#{1,4}\s/.test(lines[j])) j++;

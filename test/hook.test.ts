@@ -88,3 +88,11 @@ test('模板原样（未填写）过不了关卡', () => {
     assert.equal(contractGate(text, kind).ok, false, f);
   }
 });
+
+test('关卡按节名开头匹配：标题里出现「目标」等词不会被误认成那一节', () => {
+  const text = '# 交付契约：支持任意目标仓库的验收范围外配置\n' + PAGE + '# 附件\n## 1. 目标（一句话）\n让工厂支持任意仓库\n## 范围外\n- 不改调度器\n## 验收（可观察、可测）\n- 通过条件：npm test 全绿\n';
+  assert.deepEqual(contractGate(text, 'delivery').problems, []);
+  // 真正的「目标」节为空时，不能被标题里的「目标」蒙混过去
+  const emptyGoal = text.replace('让工厂支持任意仓库\n', '');
+  assert.ok(contractGate(emptyGoal, 'delivery').problems.some((x) => x.includes('「目标」为空')));
+});

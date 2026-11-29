@@ -125,9 +125,12 @@ export function contractGate(text: string, kind: ContractKind): { ok: boolean; p
   return { ok: problems.length === 0, problems };
 }
 
+/** 找节名「以 key 开头」的标题（允许「1.」「一、」等编号前缀）。
+ *  不能用「包含」：标题里碰巧出现关键词（如「# 交付契约：任意目标仓库」）会被误认成「目标」一节。 */
 function section(text: string, key: string): string | undefined {
   const lines = text.split('\n');
-  const idx = lines.findIndex((l) => /^#{1,4}\s/.test(l) && l.includes(key));
+  const heading = new RegExp(`^#{1,4}\\s+(?:[0-9一二三四五六七八九十]+[.、．)）]\\s*)?${key}`);
+  const idx = lines.findIndex((l) => heading.test(l));
   if (idx < 0) return undefined;
   const out: string[] = [];
   for (let i = idx + 1; i < lines.length && !/^#{1,4}\s/.test(lines[i]); i++) out.push(lines[i]);
