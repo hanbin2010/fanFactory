@@ -42,7 +42,7 @@ const IMG_MAX = 5, IMG_BYTES = 5 * 1024 * 1024;
 const pick = { new: [], ap: [], apFor: '' };
 
 const thumbsHtml = (key) => pick[key].map((im, i) => `<span class="thumb"><img src="${esc(im.dataUrl)}" alt="${esc(im.name)}"><button type="button" class="thumb-x" data-pick-rm="${key}:${i}" title="${esc(t('img.remove'))}" aria-label="${esc(t('img.remove'))}">×</button></span>`).join('');
-const pickerHtml = (key) => `<div class="imgpick" data-pick="${key}"><label class="btn small">${t('img.add')}<input type="file" accept="${IMG_TYPES.join(',')}" multiple hidden></label> <span class="muted">${t('img.hint')}</span><div class="thumbs">${thumbsHtml(key)}</div></div>`;
+const pickerHtml = (key) => `<div class="imgpick" data-pick="${key}"><label class="imgpick-btn"><svg class="imgpick-ico" viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg><span>${t('img.add')}</span><input type="file" accept="${IMG_TYPES.join(',')}" multiple hidden></label><span class="imgpick-hint">${t('img.hint')}</span><div class="thumbs">${thumbsHtml(key)}</div></div>`;
 const renderThumbs = (key) => { const el = document.querySelector(`.imgpick[data-pick="${key}"] .thumbs`); if (el) el.innerHTML = thumbsHtml(key); };
 const readDataUrl = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
 

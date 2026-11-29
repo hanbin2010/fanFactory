@@ -305,7 +305,13 @@ label .muted { font-weight: 400; }
 
 /* 附图：次要/中性风格，只用现有变量（深色 --line #26335a / --panel-2 #172038 / --muted #9aa7c7；浅色 #d5dbec / #e9edf7 / #55607e） */
 .imgpick { margin: 8px 0; font-size: 12.5px; }
-.imgpick .btn { cursor: pointer; }
+.imgpick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.imgpick .thumbs { flex-basis: 100%; }
+.imgpick-btn { display: inline-flex; align-items: center; gap: 6px; padding: 5px 12px; border: 1px dashed var(--line); border-radius: 8px; background: transparent; color: var(--muted); font-size: 12.5px; line-height: 1.4; cursor: pointer; user-select: none; transition: border-color .15s, color .15s, background .15s; }
+.imgpick-btn:hover, .imgpick-btn:focus-within { border-color: var(--accent); color: var(--accent); background: var(--glow-soft); }
+.imgpick-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+.imgpick-ico { flex: none; display: block; }
+.imgpick-hint { color: var(--muted); font-size: 12px; }
 .thumbs, .att-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .thumbs:not(:empty) { margin-top: 8px; }
 .thumb { position: relative; display: inline-block; }
