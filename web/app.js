@@ -420,8 +420,9 @@ function tabReports(d) {
 
 function tabReconcile(d) {
   const f = d.files;
-  let html = `<div class="doc"><div class="doch"><span>${t('rc.title')}</span></div>${md(f.reconcile)}</div>`;
-  if (d.lessons.length) html += `<h3>${t('rc.lessons')}</h3>` + d.lessons.map(lessonCard).join('');
+  // 教训在上（要签字人处理），对账记录在下（厂长自查，供提炼用）
+  let html = d.lessons.length ? `<h3>${t('rc.lessons')}</h3>` + d.lessons.map(lessonCard).join('') : '';
+  html += `<div class="doc"><div class="doch"><span>${t('rc.title')}</span></div>${md(f.reconcile)}</div>`;
   return html;
 }
 
