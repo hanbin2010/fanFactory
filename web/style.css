@@ -291,3 +291,12 @@ label .muted { font-weight: 400; }
     scroll-behavior: auto !important;
   }
 }
+
+/* 契约：签字页（给签字人）突出显示，附件默认折叠 */
+.sign-page { border: 1px solid var(--accent); border-radius: 10px; padding: 10px 16px; margin: 10px 0; background: var(--panel); box-shadow: 0 0 0 3px var(--glow-soft); }
+.sign-page-h { font-size: 12px; letter-spacing: .08em; color: var(--accent); font-weight: 700; margin-bottom: 2px; }
+.sign-page ul { margin: 4px 0; padding-left: 18px; }
+.sign-page li { margin: 3px 0; }
+.appendix { margin: 6px 0 10px; }
+.appendix > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
+.appendix[open] > summary { margin-bottom: 6px; }

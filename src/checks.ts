@@ -77,10 +77,35 @@ export async function runChecks(opts: {
   return results;
 }
 
-/** 签字前的关卡：验收/范围外为空不许启动生产线 */
+/** 签字页的固定六项：签字人只需读这一页（人能判断的部分），细节在附件里 */
+export const SIGNING_ITEMS = ['目标', '不做', '需要你拍板的取舍', '厂长做的假设', '怎么算完成', '风险'] as const;
+const SIGNING_MAX_LINES = 12;
+const SIGNING_MAX_CHARS = 900;
+
+/** 检查签字页：六项齐全且不空、风险分级、篇幅受限（不然又会写成长文，签字流于形式） */
+export function signingPageProblems(text: string): string[] {
+  const page = section(text, '签字页');
+  if (page === undefined) return ['缺少「签字页」一节（放在标题下面，固定六项）'];
+  const problems: string[] = [];
+  const lines = page.replace(/<!--[\s\S]*?-->/g, '').split('\n').map((l) => l.trim()).filter(Boolean);
+  for (const item of SIGNING_ITEMS) {
+    const line = lines.find((l) => new RegExp(`^[-*]\\s*${item}\\s*[:：]`).test(l));
+    const value = line?.replace(/^[-*]\s*[^:：]+[:：]\s*/, '').trim() ?? '';
+    if (!line) problems.push(`签字页缺少「${item}」`);
+    else if (!value || /^_+$/.test(value)) problems.push(`签字页「${item}」为空（没有就写「无」）`);
+    else if (/<[^<>\n]{1,60}>|__/.test(value)) problems.push(`签字页「${item}」还是模板占位符，没有填写`);
+    else if (item === '风险' && !/^[低中高]/.test(value)) problems.push('签字页「风险」要以 低/中/高 开头');
+  }
+  if (lines.length > SIGNING_MAX_LINES) problems.push(`签字页太长（${lines.length} 行，上限 ${SIGNING_MAX_LINES}）：细节放进附件`);
+  const chars = lines.join('').length;
+  if (chars > SIGNING_MAX_CHARS) problems.push(`签字页太长（${chars} 字，上限 ${SIGNING_MAX_CHARS}）：细节放进附件`);
+  return problems;
+}
+
+/** 签字前的关卡：签字页齐全；附件里验收/范围外为空不许启动生产线 */
 export function contractGate(text: string, kind: ContractKind): { ok: boolean; problems: string[] } {
   const need = kind === 'probe' ? ['要弄清的问题', '验收', '时间盒'] : ['目标', '验收', '范围外'];
-  const problems: string[] = [];
+  const problems: string[] = signingPageProblems(text);
   for (const key of need) {
     const body = section(text, key);
     if (body === undefined) problems.push(`缺少「${key}」一节`);

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -57,14 +57,34 @@ test('其他工具默认拒绝；StructuredOutput 始终放行', () => {
   assert.equal(decide(p, 'StructuredOutput', {}, wt)[0], true);
 });
 
+const PAGE = '## 签字页\n- 目标：把 X 做成 Y\n- 不做：不改 Z 模块\n- 需要你拍板的取舍：无\n- 厂长做的假设：无\n- 怎么算完成：node --test 全绿\n- 风险：低（只改一个函数）\n';
+
 test('契约关卡：验收/范围外为空不许签', () => {
-  const empty = '# 交付契约\n## 目标\n把 X 做成 Y\n## 范围外（明确不做什么）\n-\n## 验收（可观察、可测）\n- 通过条件：\n- 反例：\n';
+  const empty = '# 交付契约\n' + PAGE + '# 附件\n## 目标\n把 X 做成 Y\n## 范围外（明确不做什么）\n-\n## 验收（可观察、可测）\n- 通过条件：\n- 反例：\n';
   const r = contractGate(empty, 'delivery');
   assert.equal(r.ok, false);
   assert.ok(r.problems.some((x) => x.includes('范围外')));
   assert.ok(r.problems.some((x) => x.includes('验收')));
-  const full = '# 交付契约\n## 目标\n把 X 做成 Y\n## 范围外\n- 不改 Z 模块\n## 验收\n- 通过条件：node --test 全绿且新增用例覆盖 Y\n';
-  assert.equal(contractGate(full, 'delivery').ok, true);
-  const probe = '## 要弄清的问题\n1. 为什么慢\n## 时间盒\n__ 分钟\n## 验收（探针本身的验收）\n- 地图按时交付\n';
+  const full = '# 交付契约\n' + PAGE + '# 附件\n## 目标\n把 X 做成 Y\n## 范围外\n- 不改 Z 模块\n## 验收\n- 通过条件：node --test 全绿且新增用例覆盖 Y\n';
+  assert.deepEqual(contractGate(full, 'delivery').problems, []);
+  const probe = PAGE + '## 要弄清的问题\n1. 为什么慢\n## 时间盒\n__ 分钟\n## 验收（探针本身的验收）\n- 地图按时交付\n';
   assert.ok(contractGate(probe, 'probe').problems.some((x) => x.includes('时间盒')));
+});
+
+test('签字页：缺项、占位符、风险未分级、篇幅超限都拦下', () => {
+  const body = '# 附件\n## 目标\n把 X 做成 Y\n## 范围外\n- 不改 Z 模块\n## 验收\n- 通过条件：node --test 全绿\n';
+  const p = (page: string) => contractGate('# 交付契约\n' + page + body, 'delivery').problems;
+  assert.ok(p('').some((x) => x.includes('缺少「签字页」')));
+  assert.ok(p(PAGE.replace('- 厂长做的假设：无\n', '')).some((x) => x.includes('厂长做的假设')));
+  assert.ok(p(PAGE.replace('需要你拍板的取舍：无', '需要你拍板的取舍：')).some((x) => x.includes('为空')));
+  assert.ok(p(PAGE.replace('目标：把 X 做成 Y', '目标：<一句话>')).some((x) => x.includes('占位符')));
+  assert.ok(p(PAGE.replace('风险：低（只改一个函数）', '风险：不大')).some((x) => x.includes('低/中/高')));
+  assert.ok(p(PAGE + Array.from({ length: 8 }, (_, i) => `- 补充 ${i}：xxxx`).join('\n') + '\n').some((x) => x.includes('太长')));
+});
+
+test('模板原样（未填写）过不了关卡', () => {
+  for (const [f, kind] of [['A-probe.md', 'probe'], ['B-delivery.md', 'delivery'], ['C-small.md', 'small']] as const) {
+    const text = readFileSync(new URL(`../factory/templates/${f}`, import.meta.url), 'utf8');
+    assert.equal(contractGate(text, kind).ok, false, f);
+  }
 });

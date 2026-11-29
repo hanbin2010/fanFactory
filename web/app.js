@@ -166,6 +166,32 @@ async function loadDetail(id) {
   renderDetail(); renderList();
 }
 
+// 契约 = 标题 + 签字页（给签字人）+ 附件（给厂长/工人/验证员）。旧契约没有签字页时整篇显示。
+function splitContract(text) {
+  if (text == null) return null;
+  const lines = String(text).split('\n');
+  const i = lines.findIndex((l) => /^#{1,4}\s.*签字页/.test(l));
+  if (i < 0) return null;
+  let j = i + 1;
+  while (j < lines.length && !/^#{1,4}\s/.test(lines[j])) j++;
+  const appendix = [...lines.slice(0, i), ...lines.slice(j)];
+  return { page: lines.slice(i + 1, j).join('\n'), appendix: appendix.join('\n'), appendixLines: appendix.filter((l) => l.trim()).length };
+}
+
+function contractView(text, open = false) {
+  const s = splitContract(text);
+  if (!s) return md(text);
+  return `<div class="sign-page"><div class="sign-page-h">${t('ct.page')}</div>${md(s.page)}</div>
+    <details class="appendix" ${open ? 'open' : ''}><summary>${t('ct.appendix', { n: s.appendixLines })}</summary>${md(s.appendix)}</details>`;
+}
+
+/** 从签字页里取某一项的值（终验时对照「怎么算完成」） */
+function signingItem(text, item) {
+  const s = splitContract(text);
+  const line = s?.page.split('\n').find((l) => new RegExp(`^\\s*[-*]\\s*${item}\\s*[:：]`).test(l));
+  return line ? line.replace(/^\s*[-*]\s*[^:：]+[:：]\s*/, '').trim() : '';
+}
+
 function approvalCard(d) {
   const o = d.order, w = o.waiting;
   if (!w || o.status !== 'WAITING_USER') return '';
@@ -174,6 +200,7 @@ function approvalCard(d) {
   if (w.type === 'sign_contract') {
     const g = f.contract_gate;
     body = `<div class="q">${t('ap.sign.q', { kind: KIND[o.contract.kind] || '', ttype: TTYPE[o.contract.task_type] || '', cat: o.contract.small_category ? t('ap.sign.cat', { c: esc(o.contract.small_category) }) : '' })}</div>
+      ${contractView(f.contract_draft)}
       ${g ? `<div class="gate ${g.ok ? 'ok' : 'bad'}">${g.ok ? t('ap.gate.ok') : '✗ ' + esc(g.problems.join('；'))}</div>` : ''}
       <textarea id="a-text" placeholder="${esc(t('ap.sign.ph'))}"></textarea>`;
     actions = `<button class="btn primary" data-act="approve" ${g && !g.ok ? 'disabled' : ''}>${t('ap.btn.approve')}</button>
@@ -188,7 +215,8 @@ function approvalCard(d) {
     actions = `<button class="btn primary" data-act="respond">${t('ap.btn.respond')}</button>`;
   } else if (w.type === 'final_accept') {
     const v = o.verify || {};
-    body = `<div class="q">${t('ap.fa.q', { cold: v.cold ? t('ap.fa.cold', { r: v.cold.pass ? t('ap.fa.cold.pass') : t('ap.fa.cold.fail') }) : '', branch: esc(o.git?.branch) })}</div>
+    const done = signingItem(f.contracts.at(-1)?.text, '怎么算完成');
+    body = `${done ? `<div class="pkg"><b>${t('ap.fa.done')}</b>${esc(done)}</div>` : ''}<div class="q">${t('ap.fa.q', { cold: v.cold ? t('ap.fa.cold', { r: v.cold.pass ? t('ap.fa.cold.pass') : t('ap.fa.cold.fail') }) : '', branch: esc(o.git?.branch) })}</div>
       <ul class="checks">${(v.checks || []).map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${esc(c.name)}</li>`).join('')}</ul>
       ${previewBox(d)}
       <textarea id="a-text" placeholder="${esc(t('ap.fa.ph'))}"></textarea>`;
@@ -231,10 +259,10 @@ function tabContract(d) {
   const f = d.files, o = d.order;
   let html = '';
   if (f.contract_draft && o.status === 'WAITING_USER' && o.waiting?.type === 'sign_contract') {
-    html += `<div class="doc"><div class="doch"><span>${t('tc.draft')}</span><span>${esc(o.contract.draft_file)}</span></div>${md(f.contract_draft)}</div>`;
+    html += `<div class="doc"><div class="doch"><span>${t('tc.draft')}</span><span>${esc(o.contract.draft_file)}</span></div>${contractView(f.contract_draft, true)}</div>`;
   }
   for (const c of [...f.contracts].reverse()) {
-    html += `<div class="doc"><div class="doch"><span>${t('tc.signed', { v: c.version, kind: KIND[c.kind], by: esc(c.signed_by), at: fmt(c.signed_at) })}</span><span>sha256 ${c.sha256.slice(0, 12)}</span></div>${md(c.text)}</div>`;
+    html += `<div class="doc"><div class="doch"><span>${t('tc.signed', { v: c.version, kind: KIND[c.kind], by: esc(c.signed_by), at: fmt(c.signed_at) })}</span><span>sha256 ${c.sha256.slice(0, 12)}</span></div>${contractView(c.text)}</div>`;
   }
   return html || `<p class="muted">${t('tc.none')}</p>`;
 }

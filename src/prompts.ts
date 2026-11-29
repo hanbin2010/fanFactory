@@ -153,7 +153,7 @@ export function managerPrompt(o: Order, dir: string, kind: ManagerTaskKind, p: R
         p.post_probe
           ? `探针已完成，地图在：${p.probe_report}\n探针验收证据：${p.probe_evidence}\n根据地图起草**交付契约**（kind 只能是 delivery 或 small）；若地图显示不值得做/还说不清，用 ask_user 把出口选项交给签字人。`
           : '按守则「入口分诊」判断小单/交付/探针，起草对应契约。',
-        `草稿写到：${draft}（返回 draft_contract 前必须已写好；调度器会校验「验收」「范围外」等不为空）`,
+        `草稿写到：${draft}（返回 draft_contract 前必须已写好；调度器会校验：签字页六项齐全不空、≤12 行，附件里「验收」「范围外」等不为空）。签字页是签字人唯一会读的部分，取舍和假设必须写在那里。`,
         `小单白名单（kind=small 时 small_category 必须是其中之一，类别预设的工具档位不得扩大）：\n${wl.entries.map((e) => `- ${e.category}（${e.task_type}/${e.profile}）：${e.description}`).join('\n')}`,
         `目标仓库 .factory.json：确定性检查命令 ${JSON.stringify(repoConfig(o.repo).checks ?? [])}，工人可跑命令前缀 ${JSON.stringify(repoConfig(o.repo).bash ?? [])}。验收的「验证方式」请用这些命令写。`,
         `工具档位：\n${Object.entries(PROFILE_DESC).map(([k, v]) => `- ${k}：${v}`).join('\n')}`,
