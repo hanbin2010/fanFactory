@@ -134,7 +134,12 @@ async function refreshList() {
 }
 
 // ---------- 下单 ----------
-function renderNew() {
+async function renderNew(select) {
+  // 仓库清单来自服务端（defaultRepo + 持久化清单）；select：重绘后要选中的路径
+  let info = { defaultRepo: state.status?.defaultRepo || '', repos: [] };
+  try { info = await api('/api/repos'); } catch (err) { toast(err.message, true); }
+  const all = [info.defaultRepo, ...info.repos.filter((p) => p !== info.defaultRepo)].filter(Boolean);
+  const repoOpts = all.map((p) => `<option value="${esc(p)}" ${p === select ? 'selected' : ''}>${esc(p === info.defaultRepo ? t('new.repo.default', { p }) : p)}</option>`).join('');
   $('#main').innerHTML = `<form id="new-form" class="panel">
     <h1>${t('new.title')}</h1>
     <p class="muted">${t('new.intro')}</p>
@@ -142,13 +147,34 @@ function renderNew() {
     <textarea name="requirement" required rows="7" placeholder="${esc(t('new.req.ph'))}"></textarea>
     <div class="row2">
       <div><label>${t('new.source.label')} <span class="muted">${t('new.opt')}</span></label><input name="source"></div>
-      <div><label>${t('new.repo.label')} <span class="muted">${t('new.repo.hint')}</span></label><input name="repo" placeholder="${esc(state.status?.defaultRepo || '')}"></div>
+      <div><label>${t('new.repo.label')} <span class="muted">${t('new.repo.hint')}</span></label><select name="repo">${repoOpts}</select>
+        <div class="row2" style="margin-top:6px"><input name="newrepo" placeholder="${esc(t('new.repo.ph'))}"><span style="display:flex;gap:6px"><button class="btn small" type="button" id="repo-add">${t('new.repo.add')}</button><button class="btn small danger" type="button" id="repo-del">${t('new.repo.del')}</button></span></div></div>
     </div>
     <label>${t('new.pointers.label')} <span class="muted">${t('new.pointers.hint')}</span></label>
     <input name="pointers">
     <label class="check"><input type="checkbox" name="important"> ${t('new.important')}</label>
     <p><button class="btn primary" type="submit">${t('new.submit')}</button></p>
   </form>`;
+  const f0 = $('#new-form');
+  // 重绘会重建表单：保留已填的其它字段，只换仓库下拉
+  const keep = () => Object.fromEntries([...f0.elements].filter((x) => x.name && x.name !== 'repo' && x.name !== 'newrepo').map((x) => [x.name, x.type === 'checkbox' ? x.checked : x.value]));
+  const reload = async (sel) => {
+    const d = keep();
+    await renderNew(sel);
+    for (const x of $('#new-form').elements) if (x.name && x.name in d) { if (x.type === 'checkbox') x.checked = d[x.name]; else x.value = d[x.name]; }
+  };
+  const addRepo = async () => {
+    const p = f0.elements.newrepo.value.trim();
+    if (!p) { toast(t('toast.repo.needpath'), true); return; }
+    try { await api('/api/repos', { method: 'POST', body: { path: p } }); toast(t('toast.repo.added', { p })); await reload(p); } catch (err) { toast(err.message, true); }
+  };
+  $('#repo-add').onclick = addRepo;
+  f0.elements.newrepo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRepo(); } });
+  $('#repo-del').onclick = async () => {
+    const p = f0.elements.repo.value;
+    if (p === info.defaultRepo) { toast(t('new.repo.nodel'), true); return; }
+    try { await api('/api/repos', { method: 'DELETE', body: { path: p } }); toast(t('toast.repo.deleted', { p })); await reload(); } catch (err) { toast(err.message, true); }
+  };
   $('#new-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -426,7 +452,7 @@ async function route() {
       if (state.detail.order.status === 'WAITING_USER' && state.detail.order.waiting?.type === 'final_accept' && state.tab === 'contract') { state.tab = 'reports'; renderDetail(); }
     } else {
       state.detail = null; renderList();
-      if (h === '#/new') renderNew();
+      if (h === '#/new') await renderNew();
       else if (h === '#/lessons') await renderLessons();
       else if (h === '#/whitelist') await renderWhitelist();
       else {
@@ -472,7 +498,7 @@ async function switchLang(l) {
       if (apDraft.opt != null) { const r = [...document.querySelectorAll('input[name="a-opt"]')].find((x) => x.value === apDraft.opt); if (r) r.checked = true; }
     }
   } else if (formDraft) {
-    renderNew();
+    await renderNew(formDraft.repo);
     for (const x of $('#new-form').elements) if (x.name && x.name in formDraft) { if (x.type === 'checkbox') x.checked = formDraft[x.name]; else x.value = formDraft[x.name]; }
   } else if (wlDraft) {
     await renderWhitelist(wlDraft);

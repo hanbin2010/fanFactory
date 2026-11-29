@@ -7,7 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LESSONS, LAW, ORDERS } from './config.ts';
+import { DATA, LESSONS, LAW, ORDERS } from './config.ts';
 import type { Lesson, Order, OrderEvent, Whitelist } from './types.ts';
 
 export const now = () => new Date().toISOString();
@@ -119,6 +119,25 @@ class Store extends EventEmitter {
   saveWhitelist(w: Whitelist) {
     atomicWrite(this.whitelistPath, JSON.stringify(w, null, 2) + '\n');
     this.emit('change', '*whitelist');
+  }
+
+  // ---------- 下单页仓库清单（只存路径字符串；不含 defaultRepo） ----------
+  private reposPath = join(DATA, 'repos.json');
+
+  repos(): string[] {
+    if (!existsSync(this.reposPath)) return [];
+    try {
+      const j = JSON.parse(readFileSync(this.reposPath, 'utf8'));
+      return Array.isArray(j?.repos) ? j.repos.filter((p: unknown): p is string => typeof p === 'string' && p.length > 0) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  saveRepos(repos: string[]) {
+    mkdirSync(DATA, { recursive: true });
+    atomicWrite(this.reposPath, JSON.stringify({ repos }, null, 2) + '\n');
+    this.emit('change', '*repos');
   }
 }
 
