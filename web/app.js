@@ -150,7 +150,7 @@ const NEEDS_YOU = (o) => o.status === 'WAITING_USER' || o.status === 'HANDOVER' 
 
 function renderCounts() {
   const c = (f) => state.orders.filter(f).length;
-  const waiting = c((o) => o.status === 'WAITING_USER');
+  const waiting = c((o) => o.status === 'WAITING_USER' || o.status === 'DRAFT');
   const busy = c((o) => BUSY.has(o.status));
   const hand = c((o) => o.status === 'HANDOVER');
   const cost = state.orders.reduce((a, o) => a + (o.cost_usd || 0), 0);
