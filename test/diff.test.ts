@@ -41,6 +41,24 @@ test('主线之后又有新提交：仍以 merge-base 为起点（只含本单�
   assert.doesNotMatch(r.patch, /main-only/);
 });
 
+test('已终验合并：主线...分支为空时，改用合并提交算出本单改动', async () => {
+  const { repo, branch } = repoWithChange();
+  writeFileSync(join(repo, 'main-only.txt'), 'm'); // 主线另有提交，合并才会产生真正的合并提交
+  g(repo, 'add', '-A');
+  g(repo, 'commit', '-qm', 'main moves');
+  g(repo, 'merge', '--no-ff', '-qm', 'merge o1', branch);
+  const merge = g(repo, 'rev-parse', 'HEAD').trim();
+  assert.equal((await branchDiff(repo, branch)).patch, ''); // 旧算法：合并后为空
+  const r = await branchDiff(repo, branch, merge);
+  assert.match(r.patch, /new\.txt/);
+  assert.doesNotMatch(r.patch, /main-only\.txt/); // 只含本单带进来的改动
+  const api = await handleDiff({ ...order(repo, branch), merge: { at: 'x', commit: merge } });
+  assert.match((api.body as any).patch, /new\.txt/);
+  // 提交号不像 sha / 不是合并提交：回退到按分支算，不报错
+  assert.equal((await branchDiff(repo, branch, '--output=/tmp/x')).patch, '');
+  assert.equal((await branchDiff(repo, branch, g(repo, 'rev-parse', 'HEAD~1').trim())).patch, '');
+});
+
 test('无改动：返回空 stat/patch', async () => {
   const root = tmp('ff-diff-');
   const { repo, branch } = makeRepo(root, { worktreeFor: 'o1' });

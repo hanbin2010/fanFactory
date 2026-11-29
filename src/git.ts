@@ -80,26 +80,39 @@ export interface BranchDiff {
 }
 
 /**
- * 本单分支相对主线的改动（等价 `git diff <主线>...<分支>`，三点语法即以 merge-base 为起点）。
- * 只读；在 repo 里按分支名查，不依赖 worktree 目录（worktree 清理后分支仍在）。
- * 分支名只能来自订单记录，不接受外部输入。分支不存在返回空结果，不抛错。
+ * 本单的代码改动。
+ *  - 未合并：本单分支相对主线（等价 `git diff <主线>...<分支>`，三点语法即以 merge-base 为起点）。
+ *  - 已合并：用合并提交本身（`git diff <合并提交>^1 <合并提交>`），即本单给主线带来的净改动。
+ *    合并后分支已是主线的祖先，三点 diff 会变成空，所以不能再用分支算。
+ * 只读；在 repo 里按分支名 / 提交号查，不依赖 worktree 目录（worktree 清理后分支仍在）。
+ * 分支名、提交号只能来自订单记录，不接受外部输入。查不到返回空结果，不抛错。
  * 禁用 ext-diff / textconv：不执行仓库配置的外部程序。
  */
-export async function branchDiff(repo: string, branch: string | undefined): Promise<BranchDiff> {
+export async function branchDiff(repo: string, branch: string | undefined, mergeCommit?: string): Promise<BranchDiff> {
   const empty: BranchDiff = { stat: '', patch: '', truncated: false, branch: branch ?? '' };
-  if (!branch) return empty;
-  try {
-    await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
-  } catch {
-    return empty;
+  let range: string[] | undefined;
+  if (mergeCommit && /^[0-9a-f]{7,40}$/.test(mergeCommit)) {
+    try {
+      // 必须是真的合并提交（有第二个父提交），否则回退到按分支算
+      await git(repo, 'rev-parse', '--verify', '--quiet', `${mergeCommit}^2`);
+      range = [`${mergeCommit}^1`, mergeCommit];
+    } catch {}
   }
-  const range = `${await mainBranch(repo)}...${branch}`;
+  if (!range) {
+    if (!branch) return empty;
+    try {
+      await git(repo, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch}`);
+    } catch {
+      return empty;
+    }
+    range = [`${await mainBranch(repo)}...${branch}`];
+  }
   const common = ['diff', '--no-color', '--no-ext-diff', '--no-textconv'];
-  const stat = await git(repo, ...common, '--stat', range, '--');
+  const stat = await git(repo, ...common, '--stat', ...range, '--');
   let patch: string;
   let overflow = false;
   try {
-    const { stdout } = await pexec('git', [...common, '--patch', range, '--'], { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
+    const { stdout } = await pexec('git', [...common, '--patch', ...range, '--'], { cwd: repo, maxBuffer: 64 * 1024 * 1024 });
     patch = stdout;
   } catch (e: any) {
     if (e.code !== 'ERR_CHILD_PROCESS_STDIO_MAXBUFFER') throw e;
@@ -107,11 +120,11 @@ export async function branchDiff(repo: string, branch: string | undefined): Prom
     overflow = true;
   }
   const buf = Buffer.from(patch, 'utf8');
-  if (buf.length <= DIFF_LIMIT && !overflow) return { stat, patch, truncated: false, branch };
+  if (buf.length <= DIFF_LIMIT && !overflow) return { stat, patch, truncated: false, branch: branch ?? '' };
   let cut = buf.subarray(0, DIFF_LIMIT).toString('utf8');
   const nl = cut.lastIndexOf('\n');
   if (nl > 0) cut = cut.slice(0, nl + 1); // 不留半行
-  return { stat, patch: cut, truncated: true, branch };
+  return { stat, patch: cut, truncated: true, branch: branch ?? '' };
 }
 
 /** 与主线有冲突：主线一个字没动，冲突交给本单返工解决 */

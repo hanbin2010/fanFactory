@@ -149,7 +149,7 @@ export async function handlePreview(method: string, o: Order | undefined, hostHe
 export async function handleDiff(o: Order | undefined): Promise<{ code: number; body: unknown }> {
   if (!o) return { code: 404, body: { error: '订单不存在' } };
   try {
-    return { code: 200, body: await branchDiff(o.repo, o.git?.branch) };
+    return { code: 200, body: await branchDiff(o.repo, o.git?.branch, o.merge?.commit) };
   } catch (e) {
     return { code: 500, body: { error: (e as Error).message } };
   }
