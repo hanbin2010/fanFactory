@@ -3,10 +3,12 @@ import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import {
+  buildInsights,
   buildStep,
   cacheStats,
   classifyFailures,
   clearCache,
+  deniedCategory,
   handleDashboard,
   handleTrace,
   loadOrderData,
@@ -274,4 +276,61 @@ test('handleDashboard / handleTrace：API 返回结构；非法 range 回退；�
   if (process.env.DASH_SAMPLE) {
     console.log(JSON.stringify({ dashboard: { kpi: body.kpi, by_role: body.by_role, failures: body.failures, denied_tools: body.denied_tools, phases: body.phases.filter((p) => p.n) }, trace: (tr.body as any).steps.map((s: any) => ({ role: s.role, phase: s.phase, duration_ms: s.duration_ms, num_turns: s.num_turns, tokens: s.tokens, cost_usd: s.cost_usd, tool_count: s.tool_count, denied_count: s.denied_count, first_call: s.tool_calls[0] })) }, null, 1));
   }
+});
+
+// ---------- 总览改版：上一期对比 / 每单等待与交付 / 被拒归类 / 一句话结论 ----------
+
+test('summarize：上一期 KPI（同长度前一段）、每单 budget/等待/交付/一次通过、被拒归类', () => {
+  const cur = mkOrder('c1', { created_at: iso(-30), merge: { at: iso(-20), commit: 'a' }, cost_usd: 8, budget_usd: 6,
+    runs: [{ n: 1, outcome: 'DONE' } as any],
+    events: [{ at: iso(-29), type: 'waiting_user', by: 'scheduler', msg: '' }, { at: iso(-28), type: 'approved', by: 'user', msg: '' }] as any });
+  const old = mkOrder('p1', { created_at: iso(-200), merge: { at: iso(-190), commit: 'b' }, cost_usd: 2 }); // 落在上一期（7d 前的 7 天内）
+  const audit = [
+    { at: iso(-25), tool: 'Bash', ok: false, reason: '工厂授权边界：Bash 只允许单条简单命令（不许 ; && || | 重定向 子命令替换 后台）。' },
+    { at: iso(-25), tool: 'Bash', ok: false, reason: '工厂授权边界：命令不在白名单内。允许的命令前缀：ls' },
+    { at: iso(-25), tool: 'Edit', ok: false, reason: '工厂授权边界：不允许写 /x。可写：/y' },
+    { at: iso(-25), tool: 'Edit', ok: false, reason: '工厂授权边界：不允许写 /z。可写：/y' },
+  ];
+  const s = summarize([data(cur, [], audit), data(old)], '7d', NOW, 5);
+  assert.equal(s.kpi.completed, 1);
+  assert.ok(s.kpi_prev);
+  assert.equal(s.kpi_prev!.completed, 1);
+  assert.equal(s.kpi_prev!.total_cost_usd, 2);
+  assert.equal(s.budget_usd, 5);
+  const row = s.orders[0];
+  assert.equal(row.budget_usd, 6); // 订单自己的预算优先
+  assert.equal(row.waiting_ms, 3_600_000);
+  assert.equal(row.delivery_ms, 10 * 3_600_000);
+  assert.equal(row.first_pass, true);
+  assert.deepEqual(s.denied_categories.map((c) => [c.cat, c.count]), [['write_scope', 2], ['compound', 1], ['bash_whitelist', 1]]);
+  assert.deepEqual(s.denied_categories[0].tools, ['Edit']);
+  assert.equal(s.insights[0].key, 'over_budget'); // $8 > $6
+  // 上一期没有数据 → kpi_prev 为 null
+  assert.equal(summarize([data(cur)], '7d', NOW).kpi_prev, null);
+});
+
+test('deniedCategory：按 hook.ts 文案归类', () => {
+  assert.equal(deniedCategory('工厂授权边界：Bash 只允许单条简单命令（不许 ; && || | 重定向 子命令替换 后台）。请拆成单条命令分别执行。'), 'compound');
+  assert.equal(deniedCategory('工厂授权边界：命令不在白名单内。允许的命令前缀：git log'), 'bash_whitelist');
+  assert.equal(deniedCategory('工厂授权边界：/a/.git 属于禁止修改的范围（不许动的模块/工单 JSON/.git）'), 'write_scope');
+  assert.equal(deniedCategory('工厂授权边界：不允许读取 /etc/passwd（只读范围：/w）'), 'read_scope');
+  assert.equal(deniedCategory('工厂授权边界：工具 Task 不在本工位白名单内'), 'tool');
+  assert.equal(deniedCategory('随便什么'), 'other');
+});
+
+test('buildInsights：各条规则的触发与排序，最多 4 条；无问题时给 all_good', () => {
+  const kpi = { completed: 4, total_cost_usd: 20, avg_cost_usd: 5, avg_delivery_ms: 1000, first_pass_rate: 0.5, first_pass: { passed: 2, total: 4 }, waiting_ms: 0 };
+  const orders = [
+    { id: 'a', cost_usd: 12, budget_usd: 5, completed: true, delivery_ms: 1000, waiting_ms: 600 },
+    { id: 'b', cost_usd: 8, budget_usd: 5, completed: true, delivery_ms: 1000, waiting_ms: 600 },
+    { id: 'w', cost_usd: 0.1, budget_usd: 5, completed: false, delivery_ms: null, waiting_ms: 99_999 }, // 未完成单不计入等待占比
+  ];
+  const ins = buildInsights({ kpi, prev: { ...kpi, avg_cost_usd: 2 }, orders, failures: { VERIFY_FAILED: 2 }, denied: [{ cat: 'compound', count: 8 }, { cat: 'tool', count: 2 }] });
+  assert.deepEqual(ins.map((i) => i.key), ['over_budget_n', 'rework', 'cost_up', 'denied']);
+  assert.deepEqual(ins[0].params, { id: 'a', cost: '$12.00', x: '2.4', share: '60%', n: '2' });
+  assert.equal(ins[2].params.pct, '150%');
+  assert.equal(ins[3].params.cat, 'compound');
+  const ok = buildInsights({ kpi: { ...kpi, first_pass_rate: 1, first_pass: { passed: 4, total: 4 } }, prev: { ...kpi, avg_cost_usd: 8 }, orders: [{ id: 'x', cost_usd: 1, budget_usd: 5, completed: true, delivery_ms: 1000, waiting_ms: 500 }], failures: {}, denied: [] });
+  assert.deepEqual(ok.map((i) => [i.level, i.key]), [['info', 'waiting'], ['good', 'cost_down'], ['good', 'all_good']]);
+  assert.equal(ok[0].params.share, '50%');
 });

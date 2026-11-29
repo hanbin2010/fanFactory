@@ -51,6 +51,8 @@ function summary(o: Order) {
     important: o.important,
     discuss_first: !!o.discuss_first,
     waiting: o.waiting?.type,
+    waiting_since: o.waiting?.since,
+    waiting_question: o.waiting?.question ? o.waiting.question.slice(0, 140) : undefined,
     task: o.task?.kind,
     manager_running: o.manager.running,
     attempts: o.attempts,
@@ -208,7 +210,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
 
   // 只读：Dashboard 汇总（range=24h|7d|30d，非法值回退 7d）与单订单 Trace
   if (path === '/api/dashboard' && method === 'GET') {
-    const r = handleDashboard(new URL(req.url ?? '/', 'http://x').searchParams.get('range'), store.list(), orderDir);
+    const r = handleDashboard(new URL(req.url ?? '/', 'http://x').searchParams.get('range'), store.list(), orderDir, Date.now(), cfg.maxOrderUsd);
     return send(res, r.code, r.body);
   }
 

@@ -297,18 +297,114 @@ export const PHASES = ['triage', 'dispatch', 'worker', 'verify', 'reconcile'] as
 const day = (iso: string) => new Date(iso).toISOString().slice(0, 10);
 const round6 = (n: number) => Math.round(n * 1e6) / 1e6;
 
-export function summarize(all: OrderData[], range: Range, nowMs = Date.now()) {
-  const from = nowMs - RANGE_MS[range];
-  const inRange = all.filter((d) => {
-    const t = ms(orderTime(d.order));
-    return Number.isFinite(t) && t >= from && t <= nowMs + 60_000;
-  });
-  const done = inRange.filter((d) => isCompleted(d.order));
+/** 被拒原因归类（依据 src/hook.ts 的固定文案）：复合命令 / 命令不在白名单 / 越权写 / 越权读 / 工具不允许 / 其它 */
+export function deniedCategory(reason: string): string {
+  if (/单条简单命令/.test(reason)) return 'compound';
+  if (/不在白名单内。允许的命令/.test(reason)) return 'bash_whitelist';
+  if (/不允许写|禁止修改|写入缺少路径/.test(reason)) return 'write_scope';
+  if (/不允许读取/.test(reason)) return 'read_scope';
+  if (/工具 .* 不在本工位白名单/.test(reason)) return 'tool';
+  return 'other';
+}
 
+const deliveryMs = (o: Order) => {
+  const d = ms(o.merge?.at ?? orderTime(o)) - ms(o.created_at);
+  return Number.isFinite(d) && d >= 0 ? d : null;
+};
+const firstPassOf = (o: Order) => o.runs.length === 1 && o.runs[0].outcome === 'DONE';
+
+/** 一段时间内的 KPI（当前期与上一期共用同一口径） */
+export function kpisOf(inRange: OrderData[], nowMs: number) {
+  const done = inRange.filter((d) => isCompleted(d.order));
   const totalCost = inRange.reduce((a, d) => a + num(d.order.cost_usd), 0);
-  const delivery = done.map((d) => ms(d.order.merge?.at ?? orderTime(d.order)) - ms(d.order.created_at)).filter((x) => Number.isFinite(x) && x >= 0);
+  const delivery = done.map((d) => deliveryMs(d.order)).filter((x): x is number => x != null);
   const withRun = done.filter((d) => d.order.runs.length > 0);
-  const firstPass = withRun.filter((d) => d.order.runs.length === 1 && d.order.runs[0].outcome === 'DONE').length;
+  const firstPass = withRun.filter((d) => firstPassOf(d.order)).length;
+  return {
+    completed: done.length,
+    total_cost_usd: round6(totalCost),
+    avg_cost_usd: inRange.length ? round6(totalCost / inRange.length) : null,
+    avg_delivery_ms: delivery.length ? Math.round(delivery.reduce((a, b) => a + b, 0) / delivery.length) : null,
+    first_pass_rate: withRun.length ? firstPass / withRun.length : null,
+    first_pass: { passed: firstPass, total: withRun.length },
+    waiting_ms: inRange.reduce((a, d) => a + waitingMs(d.order, nowMs), 0),
+  };
+}
+export type Kpis = ReturnType<typeof kpisOf>;
+
+export interface Insight {
+  /** bad 需要注意 / warn 返工类 / info 提示 / good 好转或一切正常 */
+  level: 'bad' | 'warn' | 'info' | 'good';
+  /** 前端文案键 db.ins.<key> */
+  key: string;
+  /** 已格式化好的参数（前端只做转义与填充）；cat 为被拒类别键，前端再翻译 */
+  params: Record<string, string>;
+}
+
+const pct = (x: number) => `${Math.round(x * 100)}%`;
+const money = (x: number) => `$${x.toFixed(2)}`;
+
+/**
+ * 规则生成的「一句话结论」，按严重程度排序，最多 4 条。规则：
+ *  - over_budget：有完成单花费超过本单预算 → 点名最贵的一单（倍数、占总花费比例）
+ *  - rework：验收不通过 ≥ 2 次，或（≥ 3 单时）一次通过率 < 70%
+ *  - denied：被拒调用 ≥ 10 次且最大类别占比 ≥ 40% → 提示该类别
+ *  - cost_up / cost_down：与上一期相比单均花费变化 ≥ 15%（上一期无数据则不出）
+ *  - waiting：已完成单里，等签字人时长占交付总时长 ≥ 40%
+ *  - all_good：以上都没有触发 bad / warn 时补一条
+ */
+export function buildInsights(x: {
+  kpi: Kpis;
+  prev: Kpis | null;
+  orders: { id: string; cost_usd: number; budget_usd: number; completed: boolean; delivery_ms: number | null; waiting_ms: number }[];
+  failures: Record<string, number>;
+  denied: { cat: string; count: number }[];
+}): Insight[] {
+  const out: Insight[] = [];
+  const over = x.orders.filter((o) => o.completed && o.cost_usd > o.budget_usd).sort((a, b) => b.cost_usd - a.cost_usd);
+  if (over.length) {
+    const o = over[0];
+    out.push({
+      level: 'bad',
+      key: over.length > 1 ? 'over_budget_n' : 'over_budget',
+      params: { id: o.id, cost: money(o.cost_usd), x: (o.cost_usd / o.budget_usd).toFixed(1), share: x.kpi.total_cost_usd > 0 ? pct(o.cost_usd / x.kpi.total_cost_usd) : '—', n: String(over.length) },
+    });
+  }
+  const vf = x.failures.VERIFY_FAILED ?? 0;
+  const fp = x.kpi.first_pass;
+  if (vf >= 2 || (fp.total >= 3 && (x.kpi.first_pass_rate ?? 1) < 0.7)) {
+    out.push({ level: 'warn', key: 'rework', params: { n: String(vf), rate: x.kpi.first_pass_rate == null ? '—' : pct(x.kpi.first_pass_rate) } });
+  }
+  if (x.prev?.avg_cost_usd && x.kpi.avg_cost_usd != null) {
+    const r = x.kpi.avg_cost_usd / x.prev.avg_cost_usd - 1;
+    if (Math.abs(r) >= 0.15) out.push({ level: r < 0 ? 'good' : 'warn', key: r < 0 ? 'cost_down' : 'cost_up', params: { pct: pct(Math.abs(r)), cur: money(x.kpi.avg_cost_usd), prev: money(x.prev.avg_cost_usd) } });
+  }
+  const dTotal = x.denied.reduce((a, d) => a + d.count, 0);
+  const top = [...x.denied].sort((a, b) => b.count - a.count)[0];
+  if (top && dTotal >= 10 && top.count / dTotal >= 0.4) out.push({ level: 'info', key: 'denied', params: { cat: top.cat, share: pct(top.count / dTotal), n: String(dTotal) } });
+  // 只看已完成单：它们的等待时长都落在交付时长之内，比例才有意义
+  const fin = x.orders.filter((o) => o.completed && o.delivery_ms != null);
+  const delSum = fin.reduce((a, o) => a + (o.delivery_ms as number), 0);
+  const waitSum = fin.reduce((a, o) => a + o.waiting_ms, 0);
+  if (delSum > 0 && waitSum / delSum >= 0.4) out.push({ level: 'info', key: 'waiting', params: { share: pct(Math.min(1, waitSum / delSum)) } });
+  if (!out.some((i) => i.level === 'bad' || i.level === 'warn') && x.kpi.completed > 0) out.push({ level: 'good', key: 'all_good', params: { n: String(x.kpi.completed) } });
+  const rank = { bad: 0, warn: 1, info: 2, good: 3 } as const;
+  return out.sort((a, b) => rank[a.level] - rank[b.level]).slice(0, 4);
+}
+
+/** defaultBudget：订单没有自己的 budget_usd 时的预算（配置 maxOrderUsd） */
+export function summarize(all: OrderData[], range: Range, nowMs = Date.now(), defaultBudget = 5) {
+  const R = RANGE_MS[range];
+  const from = nowMs - R;
+  const within = (lo: number, hi: number) => all.filter((d) => {
+    const t = ms(orderTime(d.order));
+    return Number.isFinite(t) && t >= lo && t < hi;
+  });
+  const inRange = within(from, nowMs + 60_000);
+  const prevRange = within(from - R, from);
+
+  const kpi = kpisOf(inRange, nowMs);
+  const prev = prevRange.length ? kpisOf(prevRange, from) : null;
 
   // 每日花费 + 完成单数（按 orderTime 的 UTC 日期归日；范围内每天都有一格）
   const daily = new Map<string, { cost: number; done: number }>();
@@ -348,8 +444,9 @@ export function summarize(all: OrderData[], range: Range, nowMs = Date.now()) {
   const failures: Record<string, number> = {};
   for (const d of inRange) for (const [k, v] of Object.entries(classifyFailures(d.order))) failures[k] = (failures[k] ?? 0) + v;
 
-  // 被拒工具调用（按审计记录自身时间落入范围）
+  // 被拒工具调用（按审计记录自身时间落入范围）：明细 + 归类
   const denied = new Map<string, { tool: string; reason: string; count: number }>();
+  const cats = new Map<string, { cat: string; count: number; tools: Set<string>; example: string; exampleCount: number }>();
   for (const d of inRange) {
     for (const a of d.audit) {
       if (a.ok !== false) continue;
@@ -361,29 +458,43 @@ export function summarize(all: OrderData[], range: Range, nowMs = Date.now()) {
       denied.set(key, cur);
     }
   }
+  for (const v of denied.values()) {
+    const cat = deniedCategory(v.reason);
+    const c = cats.get(cat) ?? { cat, count: 0, tools: new Set<string>(), example: '', exampleCount: 0 };
+    c.count += v.count;
+    c.tools.add(v.tool);
+    if (v.count > c.exampleCount) { c.example = v.reason; c.exampleCount = v.count; }
+    cats.set(cat, c);
+  }
+  const deniedCats = [...cats.values()].sort((a, b) => b.count - a.count).map((c) => ({ cat: c.cat, count: c.count, tools: [...c.tools].sort(), example: c.example }));
+
+  const orders = [...inRange]
+    .sort((a, b) => orderTime(b.order).localeCompare(orderTime(a.order)))
+    .slice(0, 100)
+    .map((d) => {
+      const o = d.order, completed = isCompleted(o);
+      return {
+        id: o.id, title: o.title, status: o.status, cost_usd: num(o.cost_usd), budget_usd: o.budget_usd ?? defaultBudget,
+        created_at: o.created_at, at: orderTime(o), completed, attempts: o.runs.length, first_pass: completed && firstPassOf(o),
+        delivery_ms: completed ? deliveryMs(o) : null, waiting_ms: waitingMs(o, nowMs),
+      };
+    });
 
   return {
     range,
     generated_at: new Date(nowMs).toISOString(),
     empty: inRange.length === 0,
-    kpi: {
-      completed: done.length,
-      total_cost_usd: round6(totalCost),
-      avg_cost_usd: inRange.length ? round6(totalCost / inRange.length) : null,
-      avg_delivery_ms: delivery.length ? Math.round(delivery.reduce((a, b) => a + b, 0) / delivery.length) : null,
-      first_pass_rate: withRun.length ? firstPass / withRun.length : null,
-      first_pass: { passed: firstPass, total: withRun.length },
-      waiting_ms: inRange.reduce((a, d) => a + waitingMs(d.order, nowMs), 0),
-    },
+    budget_usd: defaultBudget,
+    kpi,
+    kpi_prev: prev,
     daily: [...daily.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([date, v]) => ({ date, cost_usd: round6(v.cost), completed: v.done })),
     by_role: { manager: round6(mgr), worker: round6(wk), cold: coldKnown ? round6(cold) : null },
     phases: PHASES.map((p) => ({ phase: p, n: samples[p].length, p50_ms: percentile(samples[p], 50), p90_ms: percentile(samples[p], 90) })),
     failures: Object.entries(failures).map(([type, count]) => ({ type, count })).sort((a, b) => b.count - a.count),
     denied_tools: [...denied.values()].sort((a, b) => b.count - a.count).slice(0, 10),
-    orders: [...inRange]
-      .sort((a, b) => orderTime(b.order).localeCompare(orderTime(a.order)))
-      .slice(0, 100)
-      .map((d) => ({ id: d.order.id, title: d.order.title, status: d.order.status, cost_usd: num(d.order.cost_usd), created_at: d.order.created_at, at: orderTime(d.order), completed: isCompleted(d.order), attempts: d.order.runs.length })),
+    denied_categories: deniedCats,
+    insights: buildInsights({ kpi, prev, orders, failures, denied: deniedCats }),
+    orders,
   };
 }
 
@@ -482,7 +593,7 @@ export function loadOrderData(order: Order, dir: string): OrderData {
 // ======================= API 处理函数 =======================
 
 /** Dashboard 汇总。range 非法值回退默认 7d。单单读取出错不影响整体 */
-export function handleDashboard(rangeRaw: unknown, orders: Order[], dirOf: (id: string) => string, nowMs = Date.now()): { code: number; body: unknown } {
+export function handleDashboard(rangeRaw: unknown, orders: Order[], dirOf: (id: string) => string, nowMs = Date.now(), defaultBudget = 5): { code: number; body: unknown } {
   try {
     const range = parseRange(rangeRaw);
     const data: OrderData[] = orders.map((o) => {
@@ -492,10 +603,10 @@ export function handleDashboard(rangeRaw: unknown, orders: Order[], dirOf: (id: 
         return { order: o, steps: [], audit: [] };
       }
     });
-    return { code: 200, body: summarize(data, range, nowMs) };
+    return { code: 200, body: summarize(data, range, nowMs, defaultBudget) };
   } catch (e) {
     // 汇总本身不应抛错；万一抛了也返回空结构而不是 500
-    return { code: 200, body: { ...summarize([], parseRange(rangeRaw), nowMs), error: (e as Error).message } };
+    return { code: 200, body: { ...summarize([], parseRange(rangeRaw), nowMs, defaultBudget), error: (e as Error).message } };
   }
 }
 
