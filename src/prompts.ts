@@ -1,6 +1,7 @@
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAW } from './config.ts';
+import { discussPromptNote } from './discuss.ts';
 import { PROFILE_DESC, repoConfig } from './policy.ts';
 import { store } from './store.ts';
 import type { Lesson, ManagerTaskKind, Order, TaskType } from './types.ts';
@@ -158,6 +159,7 @@ export function managerPrompt(o: Order, dir: string, kind: ManagerTaskKind, p: R
         `目标仓库 .factory.json：确定性检查命令 ${JSON.stringify(repoConfig(o.repo).checks ?? [])}，工人可跑命令前缀 ${JSON.stringify(repoConfig(o.repo).bash ?? [])}。验收的「验证方式」请用这些命令写。`,
         `工具档位：\n${Object.entries(PROFILE_DESC).map(([k, v]) => `- ${k}：${v}`).join('\n')}`,
         o.contract.versions.length ? `已有签字版本：${o.contract.versions.map((v) => v.file).join(', ')}。改范围要在新版「变更记录」里记一笔。` : '',
+        discussPromptNote({ discuss_first: o.discuss_first, hasUserAnswer: !!p.user_answer, postProbe: !!p.post_probe }),
       );
       break;
     }

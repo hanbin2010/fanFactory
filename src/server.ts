@@ -46,6 +46,7 @@ function summary(o: Order) {
     task_type: o.contract.task_type,
     phase: o.contract.phase,
     important: o.important,
+    discuss_first: !!o.discuss_first,
     waiting: o.waiting?.type,
     task: o.task?.kind,
     manager_running: o.manager.running,
@@ -197,7 +198,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const problem = await repoProblem(repo);
     if (problem) return send(res, 400, { error: problem });
     const title = requirement.split('\n')[0].slice(0, 40);
-    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, title });
+    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, discuss_first: !!b.discuss_first, title });
     return send(res, 201, summary(o));
   }
 

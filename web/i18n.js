@@ -25,7 +25,7 @@
     'count.waiting': '待你处理', 'count.busy': '进行中', 'count.handover': '交接中', 'count.done': '已完成', 'count.cost': '累计花费',
     'group.waiting': '待你处理', 'group.handover': '交接讨论中', 'group.busy': '进行中', 'group.done': '已完成', 'group.cancelled': '已取消',
     'list.empty': '还没有订单。<br><a href="#/new">下第一单 →</a>',
-    'meta.probe': '·侦察', 'meta.important': '重要', 'meta.heartbeat': '心跳 {ago}',
+    'meta.probe': '·侦察', 'meta.important': '重要', 'meta.discuss': '讨论优先', 'meta.heartbeat': '心跳 {ago}',
 
     'new.title': '下单',
     'new.intro': '入口只收原始需求。模糊是合法输入——范围、验收、约束由厂长分诊后起草契约，你签字。',
@@ -40,6 +40,7 @@
     'toast.repo.added': '已添加仓库：{p}', 'toast.repo.deleted': '已删除仓库：{p}', 'toast.repo.needpath': '请先填写仓库路径',
     'new.pointers.label': '相关文件指针', 'new.pointers.hint': '（选填，路径/链接，不用贴内容）',
     'new.important': '重要订单（验收时加冷验证，多花一次调用）',
+    'new.discuss': '先讨论，不要直接起草',
     'new.submit': '提交，交给厂长分诊',
     'toast.ordered': '已下单 {id}，厂长分诊中',
 
@@ -152,7 +153,7 @@
     'count.waiting': '要対応', 'count.busy': '進行中', 'count.handover': '引き継ぎ中', 'count.done': '完了', 'count.cost': '累計費用',
     'group.waiting': '要対応', 'group.handover': '引き継ぎ協議中', 'group.busy': '進行中', 'group.done': '完了', 'group.cancelled': 'キャンセル済み',
     'list.empty': '注文はまだありません。<br><a href="#/new">最初の注文を出す →</a>',
-    'meta.probe': '·偵察', 'meta.important': '重要', 'meta.heartbeat': 'ハートビート {ago}',
+    'meta.probe': '·偵察', 'meta.important': '重要', 'meta.discuss': '協議優先', 'meta.heartbeat': 'ハートビート {ago}',
 
     'new.title': '発注',
     'new.intro': '入口では元の要望だけを受け付けます。曖昧でも構いません——範囲・検収条件・制約は工場長が仕分けしたうえで契約を起草し、あなたが署名します。',
@@ -167,6 +168,7 @@
     'toast.repo.added': 'リポジトリを追加しました：{p}', 'toast.repo.deleted': 'リポジトリを削除しました：{p}', 'toast.repo.needpath': '先にリポジトリのパスを入力してください',
     'new.pointers.label': '関連ファイルのポインタ', 'new.pointers.hint': '（任意・パス/リンク。内容の貼り付けは不要）',
     'new.important': '重要注文（検収時にコールド検証を追加。呼び出しが1回増えます）',
+    'new.discuss': 'まず協議する（いきなり起草しない）',
     'new.submit': '送信して工場長の仕分けへ',
     'toast.ordered': '{id} を発注しました。工場長が仕分け中です',
 
