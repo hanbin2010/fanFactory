@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { saveImages, type ParsedImage } from './attachments.ts';
 import { DATA, LESSONS, LAW, ORDERS } from './config.ts';
 import type { Lesson, Order, OrderEvent, Whitelist } from './types.ts';
 
@@ -39,7 +40,7 @@ class Store extends EventEmitter {
     return this.orders.get(id);
   }
 
-  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'discuss_first' | 'title'>, opts: { draft?: boolean } = {}): Order {
+  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'discuss_first' | 'title'>, opts: { draft?: boolean; images?: ParsedImage[] } = {}): Order {
     const d = new Date();
     const stamp = d.toISOString().slice(0, 10).replaceAll('-', '');
     const seq = this.list().filter((o) => o.id.startsWith(stamp)).length + 1;
@@ -62,6 +63,9 @@ class Store extends EventEmitter {
       events: [],
     };
     mkdirSync(orderDir(id), { recursive: true });
+    // 订单目录建好之后才落盘图片（含草稿）；图片已在调用前校验过
+    const imgs = saveImages(id, opts.images ?? []);
+    if (imgs.length) o.requirement_images = imgs;
     this.orders.set(id, o);
     // event() 经 update() 原子落盘，草稿因此立即持久化
     this.event(id, 'created', 'user', opts.draft ? '仅保存：草稿已登记，尚未提交分诊' : '下单：原始需求已收录');

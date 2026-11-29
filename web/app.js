@@ -36,6 +36,55 @@ function toast(msg, err = false) {
   setTimeout(() => t.remove(), err ? 9000 : 5000);
 }
 
+// ---------- 附图：选择 / 粘贴 / 预览 / 移除；dataURL 经 JSON 提交，服务端按魔数再校验 ----------
+const IMG_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp'];
+const IMG_MAX = 5, IMG_BYTES = 5 * 1024 * 1024;
+const pick = { new: [], ap: [], apFor: '' };
+
+const thumbsHtml = (key) => pick[key].map((im, i) => `<span class="thumb"><img src="${esc(im.dataUrl)}" alt="${esc(im.name)}"><button type="button" class="thumb-x" data-pick-rm="${key}:${i}" title="${esc(t('img.remove'))}" aria-label="${esc(t('img.remove'))}">×</button></span>`).join('');
+const pickerHtml = (key) => `<div class="imgpick" data-pick="${key}"><label class="btn small">${t('img.add')}<input type="file" accept="${IMG_TYPES.join(',')}" multiple hidden></label> <span class="muted">${t('img.hint')}</span><div class="thumbs">${thumbsHtml(key)}</div></div>`;
+const renderThumbs = (key) => { const el = document.querySelector(`.imgpick[data-pick="${key}"] .thumbs`); if (el) el.innerHTML = thumbsHtml(key); };
+const readDataUrl = (f) => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(r.result); r.onerror = () => no(r.error); r.readAsDataURL(f); });
+
+async function addImages(key, files) {
+  for (const f of files) {
+    if (!IMG_TYPES.includes(f.type)) { toast(t('img.err.type', { n: f.name || 'image' }), true); continue; }
+    if (f.size > IMG_BYTES) { toast(t('img.err.size', { n: f.name || 'image' }), true); continue; }
+    if (pick[key].length >= IMG_MAX) { toast(t('img.err.count'), true); break; }
+    try { pick[key].push({ name: f.name || 'image', dataUrl: await readDataUrl(f) }); } catch (err) { toast(err.message, true); }
+  }
+  renderThumbs(key);
+}
+
+/** 提交用：只带 dataUrl（不发文件名，文件名由服务端生成） */
+const imagesBody = (key) => pick[key].map((im) => ({ dataUrl: im.dataUrl }));
+
+/** 已存附图的缩略图画廊，点击在新标签页看大图 */
+const gallery = (id, names) => (Array.isArray(names) && names.length
+  ? `<div class="att-row">${names.map((n) => { const u = `/api/orders/${encodeURIComponent(id)}/attachments/${encodeURIComponent(n)}`; return `<a href="${u}" target="_blank" rel="noopener noreferrer" title="${esc(t('img.open'))}"><img class="att" loading="lazy" src="${u}" alt="${esc(n)}"></a>`; }).join('')}</div>`
+  : '');
+
+document.addEventListener('change', (e) => {
+  const inp = e.target.closest?.('.imgpick input[type=file]');
+  if (!inp) return;
+  addImages(inp.closest('.imgpick').dataset.pick, [...inp.files]);
+  inp.value = '';
+});
+document.addEventListener('paste', (e) => {
+  const key = e.target.closest?.('#new-form') ? 'new' : e.target.id === 'a-text' && $('.imgpick[data-pick="ap"]') ? 'ap' : null;
+  const files = [...(e.clipboardData?.files || [])].filter((f) => f.type.startsWith('image/'));
+  if (!key || !files.length) return;
+  e.preventDefault();
+  addImages(key, files);
+});
+document.addEventListener('click', (e) => {
+  const rm = e.target.closest?.('[data-pick-rm]');
+  if (!rm) return;
+  const [key, i] = rm.dataset.pickRm.split(':');
+  pick[key].splice(+i, 1);
+  renderThumbs(key);
+});
+
 // ---------- 极简 Markdown（先转义，再加格式） ----------
 function md(src) {
   if (src == null) return `<p class="muted">${t('md.none')}</p>`;
@@ -153,6 +202,7 @@ async function renderNew(select) {
     </div>
     <label>${t('new.pointers.label')} <span class="muted">${t('new.pointers.hint')}</span></label>
     <input name="pointers">
+    ${pickerHtml('new')}
     <label class="check"><input type="checkbox" name="important"> ${t('new.important')}</label>
     <label class="check"><input type="checkbox" name="discuss_first"> ${t('new.discuss')}</label>
     <p style="display:flex;gap:8px"><button class="btn primary" type="submit">${t('new.submit')}</button><button class="btn draft" type="submit" data-draft="1">${t('new.draft')}</button></p>
@@ -182,7 +232,8 @@ async function renderNew(select) {
     const f = new FormData(e.target);
     const draft = e.submitter?.dataset.draft === '1';
     try {
-      const o = await api('/api/orders', { method: 'POST', body: { requirement: f.get('requirement'), source: f.get('source'), repo: f.get('repo'), pointers: f.get('pointers'), important: f.get('important') === 'on', discuss_first: f.get('discuss_first') === 'on', ...(draft ? { draft: true } : {}) } });
+      const o = await api('/api/orders', { method: 'POST', body: { requirement: f.get('requirement'), source: f.get('source'), repo: f.get('repo'), pointers: f.get('pointers'), important: f.get('important') === 'on', discuss_first: f.get('discuss_first') === 'on', images: imagesBody('new'), ...(draft ? { draft: true } : {}) } });
+      pick.new = [];
       toast(t(draft ? 'toast.drafted' : 'toast.ordered', { id: o.id }));
       location.hash = `#/order/${o.id}`;
     } catch (err) { toast(err.message, true); }
@@ -231,7 +282,7 @@ function approvalCard(d) {
     body = `<div class="q">${t('ap.sign.q', { kind: KIND[o.contract.kind] || '', ttype: TTYPE[o.contract.task_type] || '', cat: o.contract.small_category ? t('ap.sign.cat', { c: esc(o.contract.small_category) }) : '' })}</div>
       ${contractView(f.contract_draft)}
       ${g ? `<div class="gate ${g.ok ? 'ok' : 'bad'}">${g.ok ? t('ap.gate.ok') : '✗ ' + esc(g.problems.join('；'))}</div>` : ''}
-      <textarea id="a-text" placeholder="${esc(t('ap.sign.ph'))}"></textarea>`;
+      <textarea id="a-text" placeholder="${esc(t('ap.sign.ph'))}"></textarea>${pickerHtml('ap')}`;
     actions = `<button class="btn primary" data-act="approve" ${g && !g.ok ? 'disabled' : ''}>${t('ap.btn.approve')}</button>
       <button class="btn" data-act="edit-open">${t('ap.btn.edit')}</button>
       <button class="btn" data-act="reject">${t('ap.btn.reject')}</button>`;
@@ -240,7 +291,7 @@ function approvalCard(d) {
     body = `<div class="q">${esc(w.question)}</div>
       ${p.category || p.tried || p.evidence ? `<div class="pkg">${p.category ? `<div><b>${t('ap.q.category')}</b>${esc(p.category)}</div>` : ''}${p.tried ? `<div><b>${t('ap.q.tried')}</b>${esc(p.tried)}</div>` : ''}${p.evidence ? `<div><b>${t('ap.q.evidence')}</b>${esc(p.evidence)}</div>` : ''}</div>` : ''}
       ${(w.options || []).length ? `<div class="opts">${w.options.map((x, k) => `<label><input type="radio" name="a-opt" value="${esc(x)}" ${k === 0 ? '' : ''}> ${esc(x)}</label>`).join('')}</div>` : ''}
-      <textarea id="a-text" placeholder="${esc(t('ap.q.ph'))}"></textarea>`;
+      <textarea id="a-text" placeholder="${esc(t('ap.q.ph'))}"></textarea>${pickerHtml('ap')}`;
     actions = `<button class="btn primary" data-act="respond">${t('ap.btn.respond')}</button>`;
   } else if (w.type === 'final_accept') {
     const v = o.verify || {};
@@ -248,7 +299,7 @@ function approvalCard(d) {
     body = `${done ? `<div class="pkg"><b>${t('ap.fa.done')}</b>${esc(done)}</div>` : ''}<div class="q">${t('ap.fa.q', { cold: v.cold ? t('ap.fa.cold', { r: v.cold.pass ? t('ap.fa.cold.pass') : t('ap.fa.cold.fail') }) : '', branch: esc(o.git?.branch) })}</div>
       <ul class="checks">${(v.checks || []).map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${esc(c.name)}</li>`).join('')}</ul>
       ${previewBox(d)}
-      <textarea id="a-text" placeholder="${esc(t('ap.fa.ph'))}"></textarea>`;
+      <textarea id="a-text" placeholder="${esc(t('ap.fa.ph'))}"></textarea>${pickerHtml('ap')}`;
     actions = `<button class="btn primary" data-act="approve">${t('ap.btn.final.approve')}</button>
       <button class="btn" data-act="reject">${t('ap.btn.final.reject')}</button>`;
   }
@@ -298,7 +349,7 @@ function tabContract(d) {
 
 function tabTimeline(d) {
   const ev = [...d.order.events].reverse();
-  return `<ul class="timeline">${ev.map((e) => `<li><span class="at">${fmt(e.at)}</span><span class="by ${e.by === 'cold-verifier' ? 'manager' : e.by}">${BY[e.by] || e.by}</span><span class="msg">${esc(e.msg)}</span></li>`).join('')}</ul>`;
+  return `<ul class="timeline">${ev.map((e) => `<li><span class="at">${fmt(e.at)}</span><span class="by ${e.by === 'cold-verifier' ? 'manager' : e.by}">${BY[e.by] || e.by}</span><span class="msg">${esc(e.msg)}${gallery(d.order.id, e.data?.images)}</span></li>`).join('')}</ul>`;
 }
 
 function tabReports(d) {
@@ -332,6 +383,7 @@ function tabReconcile(d) {
 function renderDetail() {
   const d = state.detail; if (!d) return;
   const o = d.order;
+  if (pick.apFor !== o.id) { pick.ap = []; pick.apFor = o.id; } // 换订单：丢掉上一单没发出去的图
   const live = o.manager.running ? t('dt.thinking') : o.status === 'WORKING' ? t('dt.working', { ago: ago(o.runs.at(-1)?.heartbeat_at) }) : '';
   const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile') };
   const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile }[state.tab](d);
@@ -340,7 +392,7 @@ function renderDetail() {
       <div class="meta"><span>${o.id}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}${o.discuss_first ? `<span>${t('meta.discuss')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>
       <div>${o.status === 'DRAFT' ? `<button class="btn small primary" data-act="submit">${t('dt.submit')}</button> ` : ''}${o.status !== 'DRAFT' && o.status !== 'HANDOVER' && o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' && d.handover_cmd && !o.manager.running && o.status !== 'WORKING' ? `<button class="btn small" data-act="handover">${t('ap.handover')}</button>` : ''}
       ${o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' ? ` <button class="btn small danger" data-act="cancel">${t('dt.cancel')}</button>` : ''}</div></div>
-    <div class="req">${esc(o.requirement)}${o.source ? `\n\n${t('dt.source', { s: esc(o.source) })}` : ''}${o.pointers ? `\n${t('dt.pointers', { p: esc(o.pointers) })}` : ''}\n${t('dt.repo', { r: esc(o.repo) })}</div>
+    <div class="req">${esc(o.requirement)}${o.source ? `\n\n${t('dt.source', { s: esc(o.source) })}` : ''}${o.pointers ? `\n${t('dt.pointers', { p: esc(o.pointers) })}` : ''}\n${t('dt.repo', { r: esc(o.repo) })}${gallery(o.id, o.requirement_images)}</div>
     ${approvalCard(d)}${handoverBox(d)}
     <div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="tab ${state.tab === k ? 'on' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
     <div class="pane">${pane}</div>`;
@@ -377,7 +429,9 @@ $('#main').addEventListener('click', async (e) => {
   const option = document.querySelector('input[name="a-opt"]:checked')?.value;
   btn.disabled = true;
   try {
-    state.detail = await api(`/api/orders/${id}/action`, { method: 'POST', body: { action: act, text, option } });
+    const withImgs = (act === 'reject' || act === 'respond') && pick.ap.length;
+    state.detail = await api(`/api/orders/${id}/action`, { method: 'POST', body: { action: act, text, option, ...(withImgs ? { images: imagesBody('ap') } : {}) } });
+    if (withImgs) pick.ap = [];
     toast(I18N.has(`toast.act.${act}`) && act !== 'default' ? t(`toast.act.${act}`) : t('toast.act.default'));
     renderDetail(); refreshList();
   } catch (err) { toast(err.message, true); btn.disabled = false; }

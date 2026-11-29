@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { extname, join } from 'node:path';
+import { IMAGE_BODY_LIMIT, parseImages, readAttachment } from './attachments.ts';
 import { contractGate } from './checks.ts';
 import { loadConfig, ROOT } from './config.ts';
 import { repoProblem } from './git.ts';
@@ -19,12 +20,13 @@ function send(res: ServerResponse, code: number, body: unknown, headers: Record<
   res.end(JSON.stringify(body));
 }
 
-async function readBody(req: IncomingMessage): Promise<any> {
+/** limit 默认 2MB；只有可能带图片的接口才传 IMAGE_BODY_LIMIT */
+export async function readBody(req: IncomingMessage, limit = 2_000_000): Promise<any> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const c of req) {
     size += (c as Buffer).length;
-    if (size > 2_000_000) throw new Error('请求过大');
+    if (size > limit) throw new Error('请求过大');
     chunks.push(c as Buffer);
   }
   const s = Buffer.concat(chunks).toString('utf8');
@@ -191,14 +193,15 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   if (path === '/api/orders' && method === 'GET') return send(res, 200, store.list().map(summary));
 
   if (path === '/api/orders' && method === 'POST') {
-    const b = await readBody(req);
+    const b = await readBody(req, IMAGE_BODY_LIMIT);
     const requirement = String(b.requirement ?? '').trim();
     if (!requirement) return send(res, 400, { error: '原始需求必填' });
+    const images = parseImages(b.images); // 先校验再建单：不合格不会留下空订单，也不落盘
     const repo = String(b.repo ?? '').trim() || cfg.defaultRepo;
     const problem = await repoProblem(repo);
     if (problem) return send(res, 400, { error: problem });
     const title = requirement.split('\n')[0].slice(0, 40);
-    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, discuss_first: !!b.discuss_first, title }, { draft: b.draft === true });
+    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, discuss_first: !!b.discuss_first, title }, { draft: b.draft === true, images });
     return send(res, 201, summary(o));
   }
 
@@ -216,9 +219,18 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
 
   m = path.match(/^\/api\/orders\/([\w-]+)\/action$/);
   if (m && method === 'POST') {
-    const b = await readBody(req);
-    await userAction(m[1], String(b.action), { text: b.text, option: b.option });
+    const b = await readBody(req, IMAGE_BODY_LIMIT);
+    await userAction(m[1], String(b.action), { text: b.text, option: b.option, images: parseImages(b.images) });
     return send(res, 200, detail(store.get(m[1])!, hostname));
+  }
+
+  // 只读取图：仅限本单 attachments，文件名必须是服务端生成的格式
+  m = path.match(/^\/api\/orders\/([\w-]+)\/attachments\/([^/]+)$/);
+  if (m && method === 'GET') {
+    const img = store.get(m[1]) ? readAttachment(m[1], m[2]) : null;
+    if (!img) return send(res, 404, { error: '图片不存在' });
+    res.writeHead(200, { 'content-type': img.mime, 'cache-control': 'private, max-age=3600', 'x-content-type-options': 'nosniff', 'content-disposition': 'inline' });
+    return res.end(img.data);
   }
 
   if (path === '/api/lessons' && method === 'GET') return send(res, 200, { lessons: store.lessons(), distilling: isDistilling() });

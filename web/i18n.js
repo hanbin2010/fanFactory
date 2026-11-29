@@ -44,6 +44,9 @@
     'new.submit': '提交，交给厂长分诊',
     'toast.ordered': '已下单 {id}，厂长分诊中',
     'new.draft': '仅保存（不提交）',
+    'img.add': '＋ 附图', 'img.hint': '可选择或直接粘贴图片（PNG/JPEG/GIF/WebP，单张 ≤5MB，最多 5 张）',
+    'img.remove': '移除图片', 'img.open': '点击看大图',
+    'img.err.type': '「{n}」不是 PNG/JPEG/GIF/WebP 图片，已忽略', 'img.err.size': '「{n}」超过 5MB，已忽略', 'img.err.count': '最多附 5 张图片，多出的已忽略',
     'toast.drafted': '已保存草稿 {id}，尚未提交；在详情页点「正式提交」才开始分诊',
 
     'ap.title': '{wait} · 等待 {ago}',
@@ -175,6 +178,9 @@
     'new.submit': '送信して工場長の仕分けへ',
     'toast.ordered': '{id} を発注しました。工場長が仕分け中です',
     'new.draft': '保存のみ（送信しない）',
+    'img.add': '＋ 画像を添付', 'img.hint': '画像を選択、または貼り付け（PNG/JPEG/GIF/WebP、1枚 5MB まで、最大 5 枚）',
+    'img.remove': '画像を削除', 'img.open': 'クリックで拡大',
+    'img.err.type': '「{n}」は PNG/JPEG/GIF/WebP 画像ではないため無視しました', 'img.err.size': '「{n}」は 5MB を超えているため無視しました', 'img.err.count': '添付できるのは最大 5 枚です。超過分は無視しました',
     'toast.drafted': '下書き {id} を保存しました。まだ送信されていません。詳細ページで「正式送信」を押すと仕分けが始まります',
 
     'ap.title': '{wait} · 待機開始 {ago}',
