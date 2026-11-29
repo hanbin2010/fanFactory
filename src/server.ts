@@ -4,6 +4,7 @@ import { extname, join } from 'node:path';
 import { IMAGE_BODY_LIMIT, parseImages, readAttachment } from './attachments.ts';
 import { contractGate } from './checks.ts';
 import { loadConfig, ROOT } from './config.ts';
+import { handleDashboard, handleTrace } from './dashboard.ts';
 import { repoProblem } from './git.ts';
 import { addSseClient, broadcast } from './notify.ts';
 import { getPreview, PreviewError, previewSettings, startPreview, stopPreview } from './preview.ts';
@@ -205,7 +206,19 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     return send(res, 201, summary(o));
   }
 
-  let m = path.match(/^\/api\/orders\/([\w-]+)$/);
+  // 只读：Dashboard 汇总（range=24h|7d|30d，非法值回退 7d）与单订单 Trace
+  if (path === '/api/dashboard' && method === 'GET') {
+    const r = handleDashboard(new URL(req.url ?? '/', 'http://x').searchParams.get('range'), store.list(), orderDir);
+    return send(res, r.code, r.body);
+  }
+
+  let m = path.match(/^\/api\/orders\/([\w-]+)\/trace$/);
+  if (m && method === 'GET') {
+    const r = handleTrace(m[1], store.get(m[1]), orderDir);
+    return send(res, r.code, r.body);
+  }
+
+  m = path.match(/^\/api\/orders\/([\w-]+)$/);
   if (m && method === 'GET') {
     const o = store.get(m[1]);
     return o ? send(res, 200, detail(o, hostname)) : send(res, 404, { error: '订单不存在' });
