@@ -1,0 +1,239 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { extname, join } from 'node:path';
+import { contractGate } from './checks.ts';
+import { loadConfig, ROOT } from './config.ts';
+import { repoProblem } from './git.ts';
+import { addSseClient, broadcast } from './notify.ts';
+import { getPreview, PreviewError, previewSettings, startPreview, stopPreview } from './preview.ts';
+import { PROFILE_DESC, previewConfig, repoConfig } from './policy.ts';
+import { distill, isDistilling, lessonAction, runtimeInfo, userAction } from './scheduler.ts';
+import { now, orderDir, store } from './store.ts';
+import type { Order, Whitelist } from './types.ts';
+
+const WEB = join(ROOT, 'web');
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+
+function send(res: ServerResponse, code: number, body: unknown, headers: Record<string, string> = {}) {
+  res.writeHead(code, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers });
+  res.end(JSON.stringify(body));
+}
+
+async function readBody(req: IncomingMessage): Promise<any> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += (c as Buffer).length;
+    if (size > 2_000_000) throw new Error('请求过大');
+    chunks.push(c as Buffer);
+  }
+  const s = Buffer.concat(chunks).toString('utf8');
+  return s ? JSON.parse(s) : {};
+}
+
+function readText(p: string | undefined): string | null {
+  if (!p || !existsSync(p)) return null;
+  if (statSync(p).size > 1_000_000) return readFileSync(p, 'utf8').slice(0, 1_000_000) + '\n…（截断）';
+  return readFileSync(p, 'utf8');
+}
+
+function summary(o: Order) {
+  return {
+    id: o.id,
+    title: o.title,
+    status: o.status,
+    kind: o.contract.kind,
+    task_type: o.contract.task_type,
+    phase: o.contract.phase,
+    important: o.important,
+    waiting: o.waiting?.type,
+    task: o.task?.kind,
+    manager_running: o.manager.running,
+    attempts: o.attempts,
+    updated_at: o.updated_at,
+    created_at: o.created_at,
+    cost_usd: o.cost_usd,
+    heartbeat_at: o.status === 'WORKING' ? o.runs.at(-1)?.heartbeat_at : undefined,
+  };
+}
+
+const shq = (s: string) => `'${s.replaceAll("'", `'\\''`)}'`;
+
+/** 从请求 Host 头取主机名（只接受域名/IPv4/带方括号的 IPv6），其余一律回落到 127.0.0.1，防注入 */
+export function hostnameOf(hostHeader: string | undefined): string {
+  const h = (hostHeader ?? '').trim();
+  const m = h.match(/^(\[[0-9a-fA-F:.]+\]|[A-Za-z0-9][A-Za-z0-9.-]*)(?::\d{1,5})?$/);
+  return m ? m[1] : '127.0.0.1';
+}
+
+/** 本机验证命令：C 是独立目录、独立分支，不用切换签字人当前的分支 */
+function verifyCmd(o: Order): string | null {
+  if (!o.git) return null;
+  let checks: string[] = [];
+  try {
+    checks = repoConfig(o.repo).checks ?? [];
+  } catch {}
+  const verify = checks.length ? checks.join(' && ') : 'npm test';
+  return `cd ${shq(o.git.worktree)} && test "$(git branch --show-current)" = ${shq(o.git.branch)} && ${verify}`;
+}
+
+function previewState(o: Order, hostname: string) {
+  const { preview, error } = o.git ? previewConfig(o.repo) : { preview: undefined, error: undefined };
+  const running = getPreview(o.id);
+  const finalAccept = o.status === 'WAITING_USER' && o.waiting?.type === 'final_accept';
+  return {
+    declared: !!preview,
+    /** preview 声明非法时的原因（只影响预览） */
+    config_error: error ?? null,
+    can_start: finalAccept && !!preview && !!o.git,
+    running: !!running,
+    url: running ? `http://${hostname}:${running.port}${running.readyPath === '/' ? '/' : running.readyPath}` : null,
+    port: running?.port ?? null,
+    idle_minutes: Math.round(previewSettings.idleMs / 60_000),
+  };
+}
+
+export function detail(o: Order, hostname = '127.0.0.1') {
+  const draftText = readText(o.contract.draft_file);
+  return {
+    preview: previewState(o, hostname),
+    verify_cmd: verifyCmd(o),
+    order: o,
+    files: {
+      contract_draft: draftText,
+      contract_gate: draftText && o.contract.kind ? contractGate(draftText, o.contract.kind) : null,
+      contracts: o.contract.versions.map((v) => ({ ...v, text: readText(v.file) })),
+      instructions: o.instructions.map((i) => ({ ...i, text: readText(i.file) })),
+      reports: o.runs.map((r) => ({ n: r.n, outcome: r.outcome, file: r.report_file, text: readText(r.report_file) })),
+      evidence: o.verify?.evidence_file ? readText(o.verify.evidence_file) : null,
+      cold_evidence: o.verify?.cold ? readText(o.verify.cold.file) : null,
+      reconcile: readText(o.reconcile_file),
+    },
+    lessons: store.lessons().filter((l) => o.lesson_ids.includes(l.id)),
+    handover_cmd: o.manager.started ? `cd ${orderDir(o.id)} && claude --resume ${o.manager.session_id}` : null,
+  };
+}
+
+/** 起/停预览。不读请求体：命令只来自已合并主线的 .factory.json */
+export async function handlePreview(method: string, o: Order | undefined, hostHeader: string | undefined, bindHost?: string): Promise<{ code: number; body: unknown }> {
+  if (!o) return { code: 404, body: { error: '订单不存在' } };
+  const hostname = hostnameOf(hostHeader);
+  try {
+    if (method === 'DELETE') {
+      await stopPreview(o.id);
+      return { code: 200, body: detail(o, hostname) };
+    }
+    if (o.status !== 'WAITING_USER' || o.waiting?.type !== 'final_accept') {
+      return { code: 409, body: { error: '只有处于「待终验」状态的订单才能启动预览' } };
+    }
+    if (!o.git || !existsSync(o.git.worktree)) return { code: 409, body: { error: '本单没有可用的 worktree' } };
+    const { preview, error } = previewConfig(o.repo);
+    if (!preview) {
+      return { code: 422, body: { error: error ? `仓库 preview 声明无效：${error}` : '该仓库没有在 .factory.json 声明 preview，无法一键预览；请用页面上的本机验证命令', verify_cmd: verifyCmd(o) } };
+    }
+    await startPreview(o.id, o.git.worktree, preview, bindHost ?? loadConfig().previewHost);
+    return { code: 200, body: detail(o, hostname) };
+  } catch (e) {
+    if (e instanceof PreviewError) return { code: e.status, body: { error: e.message } };
+    return { code: 500, body: { error: (e as Error).message } };
+  }
+}
+
+async function api(req: IncomingMessage, res: ServerResponse, path: string) {
+  const method = req.method ?? 'GET';
+  const cfg = loadConfig();
+  const hostname = hostnameOf(req.headers.host);
+
+  if (path === '/api/events') {
+    res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-store', connection: 'keep-alive' });
+    res.write('retry: 3000\n\n');
+    addSseClient(res);
+    return;
+  }
+
+  if (path === '/api/status' && method === 'GET') {
+    return send(res, 200, { signer: cfg.signerName, defaultRepo: cfg.defaultRepo, runtime: runtimeInfo(), profiles: PROFILE_DESC, maxAttempts: cfg.maxAttempts, maxOrderUsd: cfg.maxOrderUsd });
+  }
+
+  if (path === '/api/orders' && method === 'GET') return send(res, 200, store.list().map(summary));
+
+  if (path === '/api/orders' && method === 'POST') {
+    const b = await readBody(req);
+    const requirement = String(b.requirement ?? '').trim();
+    if (!requirement) return send(res, 400, { error: '原始需求必填' });
+    const repo = String(b.repo ?? '').trim() || cfg.defaultRepo;
+    const problem = await repoProblem(repo);
+    if (problem) return send(res, 400, { error: problem });
+    const title = requirement.split('\n')[0].slice(0, 40);
+    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, title });
+    return send(res, 201, summary(o));
+  }
+
+  let m = path.match(/^\/api\/orders\/([\w-]+)$/);
+  if (m && method === 'GET') {
+    const o = store.get(m[1]);
+    return o ? send(res, 200, detail(o, hostname)) : send(res, 404, { error: '订单不存在' });
+  }
+
+  m = path.match(/^\/api\/orders\/([\w-]+)\/preview$/);
+  if (m && (method === 'POST' || method === 'DELETE')) {
+    const r = await handlePreview(method, store.get(m[1]), req.headers.host);
+    return send(res, r.code, r.body);
+  }
+
+  m = path.match(/^\/api\/orders\/([\w-]+)\/action$/);
+  if (m && method === 'POST') {
+    const b = await readBody(req);
+    await userAction(m[1], String(b.action), { text: b.text, option: b.option });
+    return send(res, 200, detail(store.get(m[1])!, hostname));
+  }
+
+  if (path === '/api/lessons' && method === 'GET') return send(res, 200, { lessons: store.lessons(), distilling: isDistilling() });
+  if (path === '/api/lessons/distill' && method === 'POST') {
+    distill()
+      .then(() => broadcast('notify', { msg: '教训提炼完成，候选池有更新' }))
+      .catch((e) => broadcast('notify', { msg: `提炼失败：${e.message}` }));
+    return send(res, 202, { ok: true });
+  }
+  m = path.match(/^\/api\/lessons\/([\w-]+)\/action$/);
+  if (m && method === 'POST') {
+    const b = await readBody(req);
+    lessonAction(m[1], String(b.action), b);
+    return send(res, 200, { ok: true });
+  }
+
+  if (path === '/api/whitelist' && method === 'GET') return send(res, 200, store.whitelist());
+  if (path === '/api/whitelist' && method === 'PUT') {
+    const b = (await readBody(req)) as Whitelist;
+    const entries = (b.entries ?? []).filter((e) => e.category?.trim());
+    for (const e of entries) {
+      if (!['dev', 'doc', 'research'].includes(e.task_type)) throw new Error(`类别「${e.category}」任务类型无效`);
+      if (!Object.keys(PROFILE_DESC).includes(e.profile)) throw new Error(`类别「${e.category}」工具档位无效`);
+    }
+    store.saveWhitelist({ entries, signed_by: cfg.signerName, signed_at: now() });
+    return send(res, 200, store.whitelist());
+  }
+
+  return send(res, 404, { error: 'not found' });
+}
+
+export function startServer() {
+  const cfg = loadConfig();
+  const server = createServer(async (req, res) => {
+    const url = new URL(req.url ?? '/', 'http://x');
+    try {
+      if (url.pathname.startsWith('/api/')) return await api(req, res, url.pathname);
+      const file = url.pathname === '/' ? 'index.html' : url.pathname.slice(1);
+      if (!/^[\w.-]+$/.test(file)) return send(res, 404, { error: 'not found' });
+      const p = join(WEB, file);
+      if (!existsSync(p)) return send(res, 404, { error: 'not found' });
+      res.writeHead(200, { 'content-type': MIME[extname(p)] ?? 'application/octet-stream', 'cache-control': 'no-cache' });
+      res.end(readFileSync(p));
+    } catch (e) {
+      send(res, 400, { error: (e as Error).message });
+    }
+  });
+  server.listen(cfg.port, cfg.host, () => console.log(`[factory] 面板 http://${cfg.host}:${cfg.port}`));
+  store.on('change', (id: string) => broadcast('change', { id }));
+  return server;
+}

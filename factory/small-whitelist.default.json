@@ -1,0 +1,10 @@
+{
+  "entries": [
+    { "category": "文字修正", "description": "错别字、措辞、注释/文档里的文字修正，不改语义", "task_type": "doc", "profile": "doc" },
+    { "category": "配置值调整", "description": "改一个已有配置项的值，不新增配置项", "task_type": "dev", "profile": "dev" },
+    { "category": "照搬已有模式", "description": "按仓库里已存在的同类实现照搬一处（如再加一个同形的函数/测试）", "task_type": "dev", "profile": "dev" },
+    { "category": "单文件小修", "description": "单个文件内的小 bug 修复，有现成测试可验证", "task_type": "dev", "profile": "dev" }
+  ],
+  "signed_by": "（初版，待签字人复核）",
+  "signed_at": null
+}

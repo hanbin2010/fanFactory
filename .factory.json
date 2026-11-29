@@ -1,0 +1,9 @@
+{
+  "checks": ["npm test", "npm run typecheck"],
+  "docChecks": [],
+  "bash": ["npm test", "npm run typecheck"],
+  "preview": {
+    "cmd": "FACTORY_DATA=$PREVIEW_DATA FACTORY_PORT=$PORT FACTORY_HOST=$HOST FACTORY_NO_SCHEDULER=1 node src/main.ts",
+    "readyPath": "/"
+  }
+}

@@ -1,0 +1,494 @@
+// 软件工厂面板：下单 / 待批 / 订单状态（看板），全部读写都经调度器 API
+'use strict';
+
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+
+// 文案全部来自 i18n.js 的字典（zh / ja）；STATUS 等按「当前语言」在读取时取词，未知键仍返回 undefined
+const { t } = I18N;
+const lookup = (group) => new Proxy({}, { get: (_, k) => (typeof k === 'string' && I18N.has(`${group}.${k}`) ? t(`${group}.${k}`) : undefined) });
+const STATUS = lookup('status');
+const KIND = lookup('kind');
+const TTYPE = lookup('ttype');
+const WAIT = lookup('wait');
+const BY = lookup('by');
+const BUSY = new Set(['NEW', 'TRIAGING', 'DISPATCHING', 'WORKING', 'VERIFYING', 'RECONCILING']);
+
+const state = { orders: [], status: null, detail: null, tab: 'contract', route: '' };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    ...opts,
+    headers: { 'content-type': 'application/json', ...(opts.headers || {}) },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function toast(msg, err = false) {
+  const t = document.createElement('div');
+  t.className = 'toast' + (err ? ' err' : '');
+  t.textContent = msg;
+  t.onclick = () => t.remove();
+  $('#toasts').append(t);
+  setTimeout(() => t.remove(), err ? 9000 : 5000);
+}
+
+// ---------- 极简 Markdown（先转义，再加格式） ----------
+function md(src) {
+  if (src == null) return `<p class="muted">${t('md.none')}</p>`;
+  const lines = String(src).replace(/<!--[\s\S]*?-->/g, '').split('\n');
+  let html = '', i = 0;
+  const inline = (s) => esc(s)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(https?:\/\/[^\s<)]+)/g, '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>');
+  while (i < lines.length) {
+    const l = lines[i];
+    if (/^```/.test(l)) {
+      const buf = []; i++;
+      while (i < lines.length && !/^```/.test(lines[i])) buf.push(lines[i++]);
+      i++; html += `<pre><code>${esc(buf.join('\n'))}</code></pre>`; continue;
+    }
+    const h = l.match(/^(#{1,4})\s+(.*)/);
+    if (h) { html += `<h${h[1].length}>${inline(h[2])}</h${h[1].length}>`; i++; continue; }
+    if (/^\s*\|.*\|\s*$/.test(l)) {
+      const rows = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(lines[i++]);
+      const cells = (r) => r.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+      const body = rows.filter((r) => !/^\s*\|[\s:|-]+\|\s*$/.test(r));
+      html += '<table>' + body.map((r, k) => `<tr>${cells(r).map((c) => k === 0 ? `<th>${inline(c)}</th>` : `<td>${inline(c)}</td>`).join('')}</tr>`).join('') + '</table>';
+      continue;
+    }
+    if (/^\s*([-*]|\d+\.)\s+/.test(l)) {
+      const ordered = /^\s*\d+\./.test(l); const items = [];
+      while (i < lines.length && /^\s*([-*]|\d+\.)\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*([-*]|\d+\.)\s+/, ''));
+      html += `<${ordered ? 'ol' : 'ul'}>${items.map((x) => `<li>${inline(x)}</li>`).join('')}</${ordered ? 'ol' : 'ul'}>`;
+      continue;
+    }
+    if (!l.trim()) { i++; continue; }
+    const para = [];
+    while (i < lines.length && lines[i].trim() && !/^(#{1,4}\s|```|\s*([-*]|\d+\.)\s|\s*\|)/.test(lines[i])) para.push(lines[i++]);
+    if (!para.length) { para.push(lines[i++]); }
+    html += `<p>${para.map(inline).join('<br>')}</p>`;
+  }
+  return `<div class="md">${html}</div>`;
+}
+
+const fmt = (iso) => iso ? new Date(iso).toLocaleString(t('meta.locale'), { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }) : '';
+function ago(iso) {
+  if (!iso) return '';
+  const s = Math.round((Date.now() - new Date(iso)) / 1000);
+  if (s < 60) return t('ago.s', { n: s });
+  if (s < 3600) return t('ago.m', { n: Math.round(s / 60) });
+  if (s < 86400) return t('ago.h', { n: Math.round(s / 3600) });
+  return t('ago.d', { n: Math.round(s / 86400) });
+}
+
+// ---------- 列表与计数 ----------
+function renderCounts() {
+  const c = (f) => state.orders.filter(f).length;
+  const waiting = c((o) => o.status === 'WAITING_USER');
+  $('#counts').innerHTML = [
+    `<span class="count ${waiting ? 'hot' : ''}">${t('count.waiting')} <b>${waiting}</b></span>`,
+    `<span class="count">${t('count.busy')} <b>${c((o) => BUSY.has(o.status))}</b></span>`,
+    `<span class="count">${t('count.handover')} <b>${c((o) => o.status === 'HANDOVER')}</b></span>`,
+    `<span class="count">${t('count.done')} <b>${c((o) => o.status === 'DONE')}</b></span>`,
+    `<span class="count">${t('count.cost')} <b>$${state.orders.reduce((a, o) => a + (o.cost_usd || 0), 0).toFixed(2)}</b></span>`,
+  ].join('');
+  document.title = waiting ? `(${waiting}) ${t('app.name')}` : t('app.name');
+}
+
+function renderList() {
+  const groups = [
+    [t('group.waiting'), (o) => o.status === 'WAITING_USER'],
+    [t('group.handover'), (o) => o.status === 'HANDOVER'],
+    [t('group.busy'), (o) => BUSY.has(o.status)],
+    [t('group.done'), (o) => o.status === 'DONE'],
+    [t('group.cancelled'), (o) => o.status === 'CANCELLED'],
+  ];
+  const sorted = [...state.orders].sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const cur = state.detail?.order?.id;
+  let html = '';
+  for (const [name, f] of groups) {
+    const items = sorted.filter(f);
+    if (!items.length) continue;
+    html += `<div class="group"><h3>${name}（${items.length}）</h3>`;
+    for (const o of items) {
+      const live = o.manager_running || o.status === 'WORKING';
+      html += `<a class="card ${o.id === cur ? 'active' : ''}" href="#/order/${o.id}">
+        <div class="row"><span class="t">${esc(o.title)}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${o.status === 'WAITING_USER' && o.waiting ? WAIT[o.waiting] : STATUS[o.status]}</span></div>
+        <div class="meta"><span>${o.id}</span>${o.kind ? `<span>${KIND[o.kind]}${o.phase === 'probe' ? t('meta.probe') : ''}</span>` : ''}${o.task_type ? `<span>${TTYPE[o.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}${o.heartbeat_at ? `<span>${t('meta.heartbeat', { ago: ago(o.heartbeat_at) })}</span>` : `<span>${ago(o.updated_at)}</span>`}</div>
+      </a>`;
+    }
+    html += '</div>';
+  }
+  $('#list').innerHTML = html || `<div class="empty">${t('list.empty')}</div>`;
+}
+
+async function refreshList() {
+  state.orders = await api('/api/orders');
+  renderCounts(); renderList();
+}
+
+// ---------- 下单 ----------
+function renderNew() {
+  $('#main').innerHTML = `<form id="new-form" class="panel">
+    <h1>${t('new.title')}</h1>
+    <p class="muted">${t('new.intro')}</p>
+    <label>${t('new.req.label')} <span class="muted">${t('new.req.hint')}</span></label>
+    <textarea name="requirement" required rows="7" placeholder="${esc(t('new.req.ph'))}"></textarea>
+    <div class="row2">
+      <div><label>${t('new.source.label')} <span class="muted">${t('new.opt')}</span></label><input name="source"></div>
+      <div><label>${t('new.repo.label')} <span class="muted">${t('new.repo.hint')}</span></label><input name="repo" placeholder="${esc(state.status?.defaultRepo || '')}"></div>
+    </div>
+    <label>${t('new.pointers.label')} <span class="muted">${t('new.pointers.hint')}</span></label>
+    <input name="pointers">
+    <label class="check"><input type="checkbox" name="important"> ${t('new.important')}</label>
+    <p><button class="btn primary" type="submit">${t('new.submit')}</button></p>
+  </form>`;
+  $('#new-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    try {
+      const o = await api('/api/orders', { method: 'POST', body: { requirement: f.get('requirement'), source: f.get('source'), repo: f.get('repo'), pointers: f.get('pointers'), important: f.get('important') === 'on' } });
+      toast(t('toast.ordered', { id: o.id }));
+      location.hash = `#/order/${o.id}`;
+    } catch (err) { toast(err.message, true); }
+  });
+}
+
+// ---------- 订单详情 ----------
+async function loadDetail(id) {
+  state.detail = await api(`/api/orders/${id}`);
+  renderDetail(); renderList();
+}
+
+function approvalCard(d) {
+  const o = d.order, w = o.waiting;
+  if (!w || o.status !== 'WAITING_USER') return '';
+  const f = d.files;
+  let body = '', actions = '';
+  if (w.type === 'sign_contract') {
+    const g = f.contract_gate;
+    body = `<div class="q">${t('ap.sign.q', { kind: KIND[o.contract.kind] || '', ttype: TTYPE[o.contract.task_type] || '', cat: o.contract.small_category ? t('ap.sign.cat', { c: esc(o.contract.small_category) }) : '' })}</div>
+      ${g ? `<div class="gate ${g.ok ? 'ok' : 'bad'}">${g.ok ? t('ap.gate.ok') : '✗ ' + esc(g.problems.join('；'))}</div>` : ''}
+      <textarea id="a-text" placeholder="${esc(t('ap.sign.ph'))}"></textarea>`;
+    actions = `<button class="btn primary" data-act="approve" ${g && !g.ok ? 'disabled' : ''}>${t('ap.btn.approve')}</button>
+      <button class="btn" data-act="edit-open">${t('ap.btn.edit')}</button>
+      <button class="btn" data-act="reject">${t('ap.btn.reject')}</button>`;
+  } else if (w.type === 'question' || w.type === 'escalation') {
+    const p = w.package || {};
+    body = `<div class="q">${esc(w.question)}</div>
+      ${p.category || p.tried || p.evidence ? `<div class="pkg">${p.category ? `<div><b>${t('ap.q.category')}</b>${esc(p.category)}</div>` : ''}${p.tried ? `<div><b>${t('ap.q.tried')}</b>${esc(p.tried)}</div>` : ''}${p.evidence ? `<div><b>${t('ap.q.evidence')}</b>${esc(p.evidence)}</div>` : ''}</div>` : ''}
+      ${(w.options || []).length ? `<div class="opts">${w.options.map((x, k) => `<label><input type="radio" name="a-opt" value="${esc(x)}" ${k === 0 ? '' : ''}> ${esc(x)}</label>`).join('')}</div>` : ''}
+      <textarea id="a-text" placeholder="${esc(t('ap.q.ph'))}"></textarea>`;
+    actions = `<button class="btn primary" data-act="respond">${t('ap.btn.respond')}</button>`;
+  } else if (w.type === 'final_accept') {
+    const v = o.verify || {};
+    body = `<div class="q">${t('ap.fa.q', { cold: v.cold ? t('ap.fa.cold', { r: v.cold.pass ? t('ap.fa.cold.pass') : t('ap.fa.cold.fail') }) : '', branch: esc(o.git?.branch) })}</div>
+      <ul class="checks">${(v.checks || []).map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${esc(c.name)}</li>`).join('')}</ul>
+      ${previewBox(d)}
+      <textarea id="a-text" placeholder="${esc(t('ap.fa.ph'))}"></textarea>`;
+    actions = `<button class="btn primary" data-act="approve">${t('ap.btn.final.approve')}</button>
+      <button class="btn" data-act="reject">${t('ap.btn.final.reject')}</button>`;
+  }
+  return `<section class="approval"><h2>${t('ap.title', { wait: WAIT[w.type], ago: ago(w.since) })}</h2>${body}
+    <div class="actions">${actions}<span style="flex:1"></span>
+    ${d.handover_cmd ? `<button class="btn" data-act="handover">${t('ap.handover')}</button>` : ''}
+    <button class="btn danger" data-act="cancel">${t('ap.cancel')}</button></div></section>`;
+}
+
+// 终验预览：声明了 preview 的仓库可一键起隔离预览；否则给出可复制的本机验证命令
+function previewBox(d) {
+  const p = d.preview;
+  if (!p) return '';
+  const cmd = d.verify_cmd ? `<div class="muted">${t('pv.cmd')}</div><pre>${esc(d.verify_cmd)}</pre>` : '';
+  if (p.running) {
+    return `<div class="pkg preview"><div><b>${t('pv.running')}</b>：<a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${t('pv.open')} ${esc(p.url)}</a>
+      <button class="btn small" data-act="preview-stop">${t('pv.stop')}</button></div>
+      <div class="muted">${t('pv.idle', { n: esc(p.idle_minutes) })}</div>${cmd}</div>`;
+  }
+  if (p.declared) {
+    return `<div class="pkg preview"><div>${t('pv.declared')}
+      <button class="btn small" data-act="preview-start" ${p.can_start ? '' : 'disabled'}>${t('pv.start')}</button></div>
+      <div class="muted">${t('pv.warn')}</div>${cmd}</div>`;
+  }
+  return `<div class="pkg preview"><div><b>${t('pv.none.a')}</b>${p.config_error ? t('pv.invalid', { e: esc(p.config_error) }) : ''}${t('pv.none.b')}</div>${cmd}</div>`;
+}
+
+function handoverBox(d) {
+  if (d.order.status !== 'HANDOVER') return '';
+  return `<section class="handover"><b>${t('ho.title')}</b>${t('ho.intro')}
+    <pre>${esc(d.handover_cmd)}</pre>
+    ${t('ho.after')}
+    <div class="actions" style="margin-top:8px"><button class="btn primary" data-act="reclaim">${t('ho.reclaim')}</button></div></section>`;
+}
+
+function tabContract(d) {
+  const f = d.files, o = d.order;
+  let html = '';
+  if (f.contract_draft && o.status === 'WAITING_USER' && o.waiting?.type === 'sign_contract') {
+    html += `<div class="doc"><div class="doch"><span>${t('tc.draft')}</span><span>${esc(o.contract.draft_file)}</span></div>${md(f.contract_draft)}</div>`;
+  }
+  for (const c of [...f.contracts].reverse()) {
+    html += `<div class="doc"><div class="doch"><span>${t('tc.signed', { v: c.version, kind: KIND[c.kind], by: esc(c.signed_by), at: fmt(c.signed_at) })}</span><span>sha256 ${c.sha256.slice(0, 12)}</span></div>${md(c.text)}</div>`;
+  }
+  return html || `<p class="muted">${t('tc.none')}</p>`;
+}
+
+function tabTimeline(d) {
+  const ev = [...d.order.events].reverse();
+  return `<ul class="timeline">${ev.map((e) => `<li><span class="at">${fmt(e.at)}</span><span class="by ${e.by === 'cold-verifier' ? 'manager' : e.by}">${BY[e.by] || e.by}</span><span class="msg">${esc(e.msg)}</span></li>`).join('')}</ul>`;
+}
+
+function tabReports(d) {
+  const o = d.order, f = d.files;
+  let html = '';
+  if (o.verify) {
+    html += `<div class="doc"><div class="doch"><span>${t('rp.last', { at: fmt(o.verify.at) })}</span><span>${o.verify.pass === true ? t('rp.pass') : o.verify.pass === false ? t('rp.fail') : t('rp.running')}</span></div>
+      <h3>${t('rp.checks')}</h3><ul class="checks">${o.verify.checks.map((c) => `<li class="${c.ok ? 'ok' : 'bad'}">${c.ok ? '✓' : '✗'} ${esc(c.name)}${c.output ? `<pre>${esc(c.output)}</pre>` : ''}</li>`).join('')}</ul>
+      ${o.verify.failed_items?.length ? `<h3>${t('rp.failed')}</h3><ul>${o.verify.failed_items.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      ${f.evidence ? `<h3>${t('rp.evidence')}</h3>${md(f.evidence)}` : ''}
+      ${f.cold_evidence ? `<h3>${t('rp.cold')}</h3>${md(f.cold_evidence)}` : ''}</div>`;
+  }
+  for (const r of [...o.runs].reverse()) {
+    const ins = f.instructions.find((i) => i.file === r.instruction_file);
+    const rep = f.reports.find((x) => x.n === r.n);
+    html += `<div class="doc"><div class="doch"><span>${t('rp.attempt', { n: r.n, p: esc(r.profile), o: esc(r.outcome || t('rp.running')) })}${r.cost_usd ? ` · $${r.cost_usd.toFixed(2)}` : ''}</span><span>${fmt(r.started_at)} → ${r.ended_at ? fmt(r.ended_at) : t('rp.deadline', { at: fmt(r.deadline) })}</span></div>
+      ${r.outcome_detail ? `<p class="muted">${esc(r.outcome_detail)}</p>` : ''}
+      <details><summary>${t('rp.ins', { f: esc(ins?.file?.split('/').pop() || ''), h: esc(ins?.sha256?.slice(0, 12) || '') })}</summary>${md(ins?.text)}</details>
+      <h3>${t('rp.worker')}</h3>${md(rep?.text)}</div>`;
+  }
+  return html || `<p class="muted">${t('rp.nodispatch')}</p>`;
+}
+
+function tabReconcile(d) {
+  const f = d.files;
+  let html = `<div class="doc"><div class="doch"><span>${t('rc.title')}</span></div>${md(f.reconcile)}</div>`;
+  if (d.lessons.length) html += `<h3>${t('rc.lessons')}</h3>` + d.lessons.map(lessonCard).join('');
+  return html;
+}
+
+function renderDetail() {
+  const d = state.detail; if (!d) return;
+  const o = d.order;
+  const live = o.manager.running ? t('dt.thinking') : o.status === 'WORKING' ? t('dt.working', { ago: ago(o.runs.at(-1)?.heartbeat_at) }) : '';
+  const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile') };
+  const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile }[state.tab](d);
+  $('#main').innerHTML = `
+    <div class="dh"><div><h1>${esc(o.title)}</h1>
+      <div class="meta"><span>${o.id}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>
+      <div>${o.status !== 'HANDOVER' && o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' && d.handover_cmd && !o.manager.running && o.status !== 'WORKING' ? `<button class="btn small" data-act="handover">${t('ap.handover')}</button>` : ''}
+      ${o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' ? ` <button class="btn small danger" data-act="cancel">${t('dt.cancel')}</button>` : ''}</div></div>
+    <div class="req">${esc(o.requirement)}${o.source ? `\n\n${t('dt.source', { s: esc(o.source) })}` : ''}${o.pointers ? `\n${t('dt.pointers', { p: esc(o.pointers) })}` : ''}\n${t('dt.repo', { r: esc(o.repo) })}</div>
+    ${approvalCard(d)}${handoverBox(d)}
+    <div class="tabs">${Object.entries(tabs).map(([k, v]) => `<button class="tab ${state.tab === k ? 'on' : ''}" data-tab="${k}">${v}</button>`).join('')}</div>
+    <div class="pane">${pane}</div>`;
+}
+
+$('#main').addEventListener('click', async (e) => {
+  const tab = e.target.closest('[data-tab]');
+  if (tab) { state.tab = tab.dataset.tab; renderDetail(); return; }
+  const btn = e.target.closest('[data-act]');
+  if (!btn || !state.detail) return;
+  const act = btn.dataset.act;
+  const id = state.detail.order.id;
+  const text = $('#a-text')?.value || '';
+  if (act === 'edit-open') {
+    const ta = $('#a-text');
+    ta.value = state.detail.files.contract_draft || '';
+    ta.classList.add('code');
+    btn.outerHTML = editBtn();
+    ta.focus();
+    return;
+  }
+  if (act === 'preview-start' || act === 'preview-stop') {
+    btn.disabled = true;
+    if (act === 'preview-start') btn.textContent = t('pv.starting');
+    try {
+      state.detail = await api(`/api/orders/${id}/preview`, { method: act === 'preview-start' ? 'POST' : 'DELETE' });
+      toast(act === 'preview-start' ? t('toast.pv.started') : t('toast.pv.stopped'));
+      renderDetail();
+    } catch (err) { toast(err.message, true); await loadDetail(id); }
+    return;
+  }
+  if (act === 'cancel' && !confirm(t('cf.cancel'))) return;
+  if ((act === 'reject') && !text.trim()) { toast(t('toast.needcomment'), true); $('#a-text')?.focus(); return; }
+  const option = document.querySelector('input[name="a-opt"]:checked')?.value;
+  btn.disabled = true;
+  try {
+    state.detail = await api(`/api/orders/${id}/action`, { method: 'POST', body: { action: act, text, option } });
+    toast(I18N.has(`toast.act.${act}`) && act !== 'default' ? t(`toast.act.${act}`) : t('toast.act.default'));
+    renderDetail(); refreshList();
+  } catch (err) { toast(err.message, true); btn.disabled = false; }
+});
+
+// ---------- 教训 ----------
+function lessonCard(l) {
+  const st = I18N.has(`ls.status.${l.status}`) ? t(`ls.status.${l.status}`) : undefined;
+  return `<div class="lesson" data-lid="${esc(l.id)}">
+    <div class="lh"><span class="badge ${l.status === 'approved' ? 'DONE' : l.status === 'candidate' ? 'WAITING_USER' : 'CANCELLED'}">${st}</span><span>${l.kind === 'default_acceptance' ? t('ls.kind.default') : t('ls.kind.rule')}</span><span>${l.task_type}</span><span>${l.audience === 'worker' ? t('ls.aud.worker') : t('ls.aud.manager')}</span><span>${t('ls.evidence')} ${l.evidence_orders.map((x) => `<a href="#/order/${esc(x)}">${esc(x)}</a>`).join(' ')}</span>${l.review_by ? `<span>${t('ls.review', { d: esc(l.review_by) })}</span>` : ''}</div>
+    <div class="rule"><b>${t('ls.when')}</b> ${esc(l.trigger)}<br><b>${t('ls.then')}</b> ${esc(l.rule)}</div>
+    ${l.note ? `<div class="muted" style="font-size:12.5px">${esc(l.note)}</div>` : ''}
+    <div class="actions">${l.status === 'candidate' ? `<button class="btn small primary" data-lact="approve">${t('ls.approve')}</button><button class="btn small" data-lact="edit">${t('ls.edit')}</button><button class="btn small" data-lact="reject">${t('ls.reject')}</button>` : ''}${l.status === 'approved' ? `<button class="btn small" data-lact="retire">${t('ls.retire')}</button>` : ''}</div>
+  </div>`;
+}
+
+async function renderLessons() {
+  const { lessons, distilling } = await api('/api/lessons');
+  const cand = lessons.filter((l) => l.status === 'candidate');
+  const appr = lessons.filter((l) => l.status === 'approved');
+  const rej = lessons.filter((l) => l.status === 'rejected');
+  $('#main').innerHTML = `<div class="panel" style="max-width:980px">
+    <div class="dh"><div><h1>${t('ls.title')}</h1><p class="muted">${t('ls.intro')}</p></div>
+    <button class="btn" id="distill" ${distilling ? 'disabled' : ''}>${distilling ? t('ls.distilling') : t('ls.distill')}</button></div>
+    <h3>${t('ls.cand')}（${cand.length}）</h3>${cand.map(lessonCard).join('') || `<p class="muted">${t('ls.empty')}</p>`}
+    <h3>${t('ls.rules')}（${appr.length}）</h3>${appr.map(lessonCard).join('') || `<p class="muted">${t('ls.empty')}</p>`}
+    ${rej.length ? `<details><summary>${t('ls.status.rejected')}（${rej.length}）</summary>${rej.map(lessonCard).join('')}</details>` : ''}</div>`;
+  $('#distill').onclick = async () => { await api('/api/lessons/distill', { method: 'POST' }); toast(t('toast.distill')); renderLessons(); };
+}
+
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-lact]'); if (!b) return;
+  const lid = b.closest('[data-lid]').dataset.lid;
+  const act = b.dataset.lact;
+  const body = { action: act };
+  if (act === 'edit') {
+    const card = b.closest('.lesson');
+    const rule = prompt(t('pr.edit'), card.querySelector('.rule').innerText.split('\n').pop().replace(new RegExp(`^${t('ls.then')}\\s*`), ''));
+    if (rule == null) return; body.rule = rule;
+  }
+  if (act === 'retire' || act === 'reject') { const n = prompt(t('pr.reason')); if (n == null) return; body.note = n || undefined; }
+  try { await api(`/api/lessons/${lid}/action`, { method: 'POST', body }); toast(t('toast.updated')); route(); } catch (err) { toast(err.message, true); }
+});
+
+// ---------- 小单白名单 ----------
+async function renderWhitelist(draft) {
+  const wl = await api('/api/whitelist');
+  const entries = draft || wl.entries; // draft：切换语言时保留尚未保存的行
+  const profiles = Object.keys(state.status?.profiles || { readonly: 1, dev: 1, doc: 1, research: 1 });
+  const row = (e = {}) => `<tr><td><input data-k="category" value="${esc(e.category)}"></td><td><input data-k="description" value="${esc(e.description)}"></td>
+    <td><select data-k="task_type">${['dev', 'doc', 'research'].map((t) => `<option ${e.task_type === t ? 'selected' : ''} value="${t}">${TTYPE[t]}</option>`).join('')}</select></td>
+    <td><select data-k="profile">${profiles.map((p) => `<option ${e.profile === p ? 'selected' : ''}>${p}</option>`).join('')}</select></td>
+    <td><button class="btn small danger" data-del>${t('wl.del')}</button></td></tr>`;
+  $('#main').innerHTML = `<div class="panel" style="max-width:1000px"><h1>${t('nav.whitelist')}</h1>
+    <p class="muted">${t('wl.intro')}</p>
+    <p class="muted">${t('wl.signed')}${esc(wl.signed_by || '—')} ${wl.signed_at ? fmt(wl.signed_at) : ''}</p>
+    <table class="wl-table"><thead><tr><th>${t('wl.th.category')}</th><th>${t('wl.th.description')}</th><th>${t('wl.th.task_type')}</th><th>${t('wl.th.profile')}</th><th></th></tr></thead><tbody id="wl-body">${entries.map(row).join('')}</tbody></table>
+    <p style="display:flex;gap:8px"><button class="btn" id="wl-add">${t('wl.add')}</button><button class="btn primary" id="wl-save">${t('wl.save')}</button></p></div>`;
+  $('#wl-add').onclick = () => $('#wl-body').insertAdjacentHTML('beforeend', row());
+  $('#wl-body').onclick = (e) => { if (e.target.matches('[data-del]')) e.target.closest('tr').remove(); };
+  $('#wl-save').onclick = async () => {
+    try { await api('/api/whitelist', { method: 'PUT', body: { entries: collectWhitelist() } }); toast(t('toast.wl.saved')); renderWhitelist(); } catch (err) { toast(err.message, true); }
+  };
+}
+const collectWhitelist = () => [...$('#wl-body').querySelectorAll('tr')].map((tr) => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value.trim()])));
+
+// ---------- 路由 ----------
+async function route() {
+  const h = location.hash || '#/';
+  const m = h.match(/^#\/order\/([\w-]+)/);
+  try {
+    if (m) {
+      if (state.detail?.order?.id !== m[1]) state.tab = 'contract';
+      await loadDetail(m[1]);
+      if (state.detail.order.status === 'WAITING_USER' && state.detail.order.waiting?.type === 'final_accept' && state.tab === 'contract') { state.tab = 'reports'; renderDetail(); }
+    } else {
+      state.detail = null; renderList();
+      if (h === '#/new') renderNew();
+      else if (h === '#/lessons') await renderLessons();
+      else if (h === '#/whitelist') await renderWhitelist();
+      else {
+        const w = state.orders.find((o) => o.status === 'WAITING_USER');
+        if (w) { location.hash = `#/order/${w.id}`; return; }
+        $('#main').innerHTML = `<div class="panel"><h1>${t('rt.idle.title')}</h1><p class="muted">${t('rt.idle.body')}</p><p><a class="btn primary" href="#/new">${t('nav.new')}</a></p></div>`;
+      }
+    }
+  } catch (err) { toast(err.message, true); }
+}
+window.addEventListener('hashchange', route);
+
+// ---------- 语言切换 ----------
+const editBtn = () => `<button class="btn primary" data-act="edit">${t('ap.btn.submitedit')}</button>`;
+
+// 静态外壳（顶栏等）：按 data-i18n 取词，并标出当前语言按钮
+function applyStatic() {
+  document.documentElement.lang = t('meta.htmllang');
+  document.title = t('app.name');
+  document.querySelectorAll('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
+  document.querySelectorAll('[data-lang]').forEach((b) => b.classList.toggle('primary', b.dataset.lang === I18N.lang()));
+}
+
+async function switchLang(l) {
+  if (l === I18N.lang()) return;
+  // 重绘会重建表单：先记下未提交的输入，重绘后还原
+  const form = $('#new-form');
+  const formDraft = form ? Object.fromEntries([...form.elements].filter((x) => x.name).map((x) => [x.name, x.type === 'checkbox' ? x.checked : x.value])) : null;
+  const ta = $('#a-text');
+  const optEl = document.querySelector('input[name="a-opt"]:checked');
+  const apDraft = ta ? { text: ta.value, edit: ta.classList.contains('code'), opt: optEl?.value } : null;
+  const wlDraft = $('#wl-body') ? collectWhitelist() : null;
+
+  I18N.setLang(l);
+  applyStatic();
+  renderCounts(); renderList();
+  if (state.detail) {
+    renderDetail();
+    const ta2 = $('#a-text');
+    if (apDraft && ta2) {
+      if (apDraft.text) ta2.value = apDraft.text;
+      if (apDraft.edit) { ta2.classList.add('code'); const b = $('[data-act="edit-open"]'); if (b) b.outerHTML = editBtn(); }
+      if (apDraft.opt != null) { const r = [...document.querySelectorAll('input[name="a-opt"]')].find((x) => x.value === apDraft.opt); if (r) r.checked = true; }
+    }
+  } else if (formDraft) {
+    renderNew();
+    for (const x of $('#new-form').elements) if (x.name && x.name in formDraft) { if (x.type === 'checkbox') x.checked = formDraft[x.name]; else x.value = formDraft[x.name]; }
+  } else if (wlDraft) {
+    await renderWhitelist(wlDraft);
+  } else {
+    await route();
+  }
+}
+document.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-lang]');
+  if (b) switchLang(b.dataset.lang);
+});
+
+// ---------- 实时更新 ----------
+let refreshTimer;
+function scheduleRefresh(id) {
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(async () => {
+    await refreshList();
+    const cur = state.detail?.order?.id;
+    const editing = document.activeElement && ['TEXTAREA', 'INPUT'].includes(document.activeElement.tagName) && document.activeElement.value;
+    if (cur && (id === cur || id === '*') && !editing) await loadDetail(cur);
+  }, 400);
+}
+
+function connectSse() {
+  const es = new EventSource('/api/events');
+  es.addEventListener('change', (e) => scheduleRefresh(JSON.parse(e.data).id));
+  es.addEventListener('notify', (e) => {
+    const d = JSON.parse(e.data);
+    toast(`${d.id ? d.id + '：' : ''}${d.msg}`);
+    if (window.Notification && Notification.permission === 'granted') new Notification(t('app.name'), { body: d.msg });
+  });
+}
+
+async function boot() {
+  try {
+    state.status = await api('/api/status');
+  } catch (err) { toast(t('toast.connfail', { e: err.message }), true); return; }
+  $('#app').hidden = false;
+  if (window.Notification && Notification.permission === 'default' && window.isSecureContext) Notification.requestPermission();
+  await refreshList();
+  connectSse();
+  route();
+  setInterval(() => { renderList(); }, 30_000);
+}
+applyStatic();
+boot();
