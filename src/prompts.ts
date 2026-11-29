@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { LAW } from './config.ts';
@@ -102,8 +103,12 @@ function header(o: Order, dir: string, phase: ManagerTaskKind): string {
       ? `- 已签字契约（冻结，最新版）：${o.contract.versions.at(-1)!.file}`
       : '- 尚无已签字契约',
     '',
+    '工具规矩：找文件用 Glob，搜内容用 Grep，读文件用 Read（这三个不受限，优先用）。Bash 只允许单条白名单命令（如 git log / git diff / git show / git status / git ls-files / ls / wc），不许 cd、&&、管道、重定向、git -C。被「工厂授权边界」拒绝就是边界：换允许的工具，不要换个写法重试。',
     '本轮是**全新会话**：你没有前几轮的记忆，订单的全部状态都在本单目录的文件和下面的「订单历程」里。需要细节就读文件，不要凭空推断。',
     `- 本单目录现有文件：${orderFiles(dir)}`,
+    '',
+    `## 仓库文件清单（git ls-files，${o.git ? '本单 worktree' : '目标仓库'}；不用再逐个 ls）`,
+    repoFiles(o.git?.worktree ?? o.repo),
     '',
     '## 订单历程（时间线摘要，最近 25 条）',
     timeline(o),
@@ -123,6 +128,17 @@ function orderFiles(dir: string): string {
     return readdirSync(dir).filter((f) => f.endsWith('.md')).sort().join('、') || '（无）';
   } catch {
     return '（无）';
+  }
+}
+
+/** 仓库文件清单直接给厂长，省掉逐目录 ls 的十来轮往返 */
+function repoFiles(dir: string, max = 300): string {
+  try {
+    const files = execFileSync('git', ['ls-files'], { cwd: dir, encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }).trim().split('\n').filter(Boolean);
+    const shown = files.slice(0, max).join('\n');
+    return files.length > max ? `${shown}\n…（共 ${files.length} 个，只列前 ${max} 个；其余用 Glob 查）` : shown || '（空仓库）';
+  } catch {
+    return '（读取失败，用 Glob 查）';
   }
 }
 
@@ -241,6 +257,7 @@ export function workerPrompt(o: Order, instructionFile: string, reportFile: stri
   return [
     `# 派工：订单 ${o.id}`,
     '语言：报告一律用中文写；代码、命令、路径、测试输出原文保持原样。',
+    '工具规矩：找文件用 Glob，搜内容用 Grep，读文件用 Read（这三个不受限，优先用）。Bash 只允许单条白名单命令（只读 git、ls、wc，以及目标仓库 .factory.json 声明的测试/检查命令），不许 cd、&&、管道、重定向、git -C。被「工厂授权边界」拒绝就是边界：换允许的工具，不要换个写法重试。',
     `已签字契约（版本 v${c.version}，签字人 ${c.signed_by}，sha256 ${c.sha256.slice(0, 12)}）：${c.file}`,
     `派工指令：${instructionFile}`,
     `你的工作目录：本单分支 worktree（当前目录）`,

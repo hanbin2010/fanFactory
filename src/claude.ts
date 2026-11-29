@@ -7,13 +7,15 @@
 import { spawn } from 'node:child_process';
 import { createWriteStream } from 'node:fs';
 import { loadConfig } from './config.ts';
+import type { Sandbox } from './policy.ts';
 
 export interface RunOptions {
   cwd: string;
   prompt: string;
   sessionId: string;
   resume: boolean;
-  settings: string;
+  /** hook 设置 + 工具清单（policy.settingsFor 生成） */
+  sandbox: Sandbox;
   appendSystemPrompt?: string;
   jsonSchema?: object;
   addDirs?: string[];
@@ -47,7 +49,10 @@ export function killAll() {
 
 export function runClaude(o: RunOptions): Promise<RunResult> {
   const cfg = loadConfig();
-  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk', '--settings', o.settings];
+  const args = ['-p', '--output-format', 'stream-json', '--verbose', '--permission-mode', 'dontAsk', '--settings', o.sandbox.settings];
+  // 只加载本工位的内置工具；不加载任何 MCP（含 claude.ai 账号连接器）、不加载 skills/斜杠命令。
+  // 这些参数只作用于本进程，不影响签字人自己的会话和账号设置。
+  args.push('--tools', o.sandbox.tools.join(','), '--strict-mcp-config', '--disable-slash-commands');
   args.push(o.resume ? '--resume' : '--session-id', o.sessionId);
   if (o.appendSystemPrompt) args.push('--append-system-prompt', o.appendSystemPrompt);
   if (o.jsonSchema) args.push('--json-schema', JSON.stringify(o.jsonSchema));

@@ -143,12 +143,25 @@ export function coldVerifierPolicy(orderDir: string, worktree: string, outFile: 
   };
 }
 
-/** 写 policy 文件，返回传给 claude --settings 的 JSON（挂 PreToolUse hook） */
-export function settingsFor(policy: Policy, policyFile: string): string {
+/** 一个 claude 进程的沙箱：hook 设置 + 只开放本工位用得上的内置工具 */
+export interface Sandbox {
+  settings: string;
+  tools: string[];
+}
+
+/** 工具清单由 policy 推出：能写才给 Write/Edit；WebSearch 等按档位追加。
+ *  不在清单里的工具（含 MCP 连接器）根本不加载——既省每轮上下文，也少一层被拒重试。 */
+export function toolsFor(policy: Policy): string[] {
+  const canWrite = policy.writeRoots.length > 0 || policy.writeFiles.length > 0;
+  return ['Read', 'Glob', 'Grep', 'Bash', ...(canWrite ? ['Write', 'Edit'] : []), ...policy.tools];
+}
+
+/** 写 policy 文件，返回沙箱：传给 claude --settings 的 JSON（挂 PreToolUse hook）+ --tools 清单 */
+export function settingsFor(policy: Policy, policyFile: string): Sandbox {
   writeFileSync(policyFile, JSON.stringify(policy, null, 2));
   const hook = join(ROOT, 'src', 'hook.ts');
   const node = process.execPath;
-  return JSON.stringify({
+  const settings = JSON.stringify({
     hooks: {
       PreToolUse: [
         {
@@ -158,4 +171,5 @@ export function settingsFor(policy: Policy, policyFile: string): string {
       ],
     },
   });
+  return { settings, tools: toolsFor(policy) };
 }
