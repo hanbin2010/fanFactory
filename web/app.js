@@ -14,7 +14,7 @@ const WAIT = lookup('wait');
 const BY = lookup('by');
 const BUSY = new Set(['NEW', 'TRIAGING', 'DISPATCHING', 'WORKING', 'VERIFYING', 'RECONCILING']);
 
-const state = { orders: [], status: null, detail: null, tab: 'contract', route: '' };
+const state = { orders: [], status: null, detail: null, tab: 'contract', route: '', trace: null, dashRange: '7d' };
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -380,13 +380,57 @@ function tabReconcile(d) {
   return html;
 }
 
+// ---------- Trace 页签：按需取 /api/orders/:id/trace，订单有更新（updated_at 变）时重取 ----------
+const durFmt = (ms) => {
+  if (ms == null) return '—';
+  const s = ms / 1000;
+  if (s < 60) return t('fmt.s', { n: s < 10 ? s.toFixed(1) : Math.round(s) });
+  if (s < 3600) return t('fmt.m', { n: (s / 60).toFixed(1) });
+  if (s < 86400) return t('fmt.h', { n: (s / 3600).toFixed(1) });
+  return t('fmt.d', { n: (s / 86400).toFixed(1) });
+};
+const usd = (v, digits = 2) => (v == null ? '—' : `$${Number(v).toFixed(digits)}`);
+const nfmt = (v) => (v == null ? '—' : Number(v).toLocaleString(t('meta.locale')));
+
+function traceStep(s) {
+  const role = t(`tr.role.${s.role}`);
+  const phase = s.role === 'manager' ? (s.phase === 'unknown' ? t('tr.phase.unknown') : (I18N.has(`db.phase.${s.phase}`) ? t(`db.phase.${s.phase}`) : s.phase)) : '';
+  const tk = s.tokens;
+  const stat = (k, v) => `<span class="tr-stat"><span class="muted">${k}</span> <b>${v}</b></span>`;
+  const calls = s.tool_calls.length
+    ? `<ul class="tr-calls">${s.tool_calls.map((c) => `<li class="${c.ok === false ? 'bad' : c.ok === true ? 'ok' : 'unk'}"><span class="tr-verdict">${c.ok === false ? t('tr.call.denied') : c.ok === true ? t('tr.call.ok') : t('tr.call.unknown')}</span><code class="tr-tool">${esc(c.tool)}</code><span class="tr-arg">${esc(c.summary)}</span>${c.ok === false && c.reason ? `<div class="tr-reason">${esc(c.reason)}</div>` : ''}</li>`).join('')}</ul>`
+    : `<p class="muted">${t('tr.nocalls')}</p>`;
+  return `<details class="tr-step ${s.role}">
+    <summary><span class="tr-role">${role}${phase ? ` · ${esc(phase)}` : ''}${s.role !== 'manager' ? ` ${esc(s.label.split(':')[1] || '')}` : ''}</span>
+      ${stat(t('tr.start'), s.started_at ? fmt(s.started_at) : '—')}${stat(t('tr.dur'), durFmt(s.duration_ms))}${stat(t('tr.turns'), nfmt(s.num_turns))}
+      ${stat(t('tr.tok.in'), nfmt(tk?.input))}${stat(t('tr.tok.cache_read'), nfmt(tk?.cache_read))}${stat(t('tr.tok.cache_creation'), nfmt(tk?.cache_creation))}${stat(t('tr.tok.out'), nfmt(tk?.output))}
+      ${stat(t('tr.cost'), usd(s.cost_usd, 4))}${stat(t('tr.tools'), s.tool_count)}${stat(t('tr.denied'), `<span class="${s.denied_count ? 'tr-bad' : ''}">${s.denied_count}</span>`)}</summary>
+    ${s.has_result ? '' : `<p class="muted">${t('tr.noresult')}</p>`}${calls}</details>`;
+}
+
+function tabTrace(d) {
+  const id = d.order.id, key = `${id}@${d.order.updated_at}`;
+  if (state.trace?.key === key) {
+    const steps = state.trace.data.steps;
+    return `<p class="muted">${t('tr.intro')}</p>` + (steps.length ? steps.map(traceStep).join('') : `<p class="empty">${t('tr.empty')}</p>`);
+  }
+  if (state.trace?.loading !== key) {
+    state.trace = { loading: key };
+    api(`/api/orders/${encodeURIComponent(id)}/trace`).then((data) => {
+      state.trace = { key, data };
+      if (state.tab === 'trace' && state.detail?.order?.id === id) renderDetail();
+    }).catch((err) => { state.trace = null; toast(err.message, true); });
+  }
+  return `<p class="muted">${t('db.loading')}</p>`;
+}
+
 function renderDetail() {
   const d = state.detail; if (!d) return;
   const o = d.order;
   if (pick.apFor !== o.id) { pick.ap = []; pick.apFor = o.id; } // 换订单：丢掉上一单没发出去的图
   const live = o.manager.running ? t('dt.thinking') : o.status === 'WORKING' ? t('dt.working', { ago: ago(o.runs.at(-1)?.heartbeat_at) }) : '';
-  const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile') };
-  const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile }[state.tab](d);
+  const tabs = { contract: t('tab.contract'), timeline: t('tab.timeline'), reports: t('tab.reports'), reconcile: t('tab.reconcile'), trace: t('tab.trace') };
+  const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile, trace: tabTrace }[state.tab](d);
   $('#main').innerHTML = `
     <div class="dh"><div><h1>${esc(o.title)}</h1>
       <div class="meta"><span>${o.id}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}${o.discuss_first ? `<span>${t('meta.discuss')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>
@@ -499,18 +543,110 @@ async function renderWhitelist(draft) {
 }
 const collectWhitelist = () => [...$('#wl-body').querySelectorAll('tr')].map((tr) => Object.fromEntries([...tr.querySelectorAll('[data-k]')].map((i) => [i.dataset.k, i.value.trim()])));
 
+// ---------- Dashboard：KPI + 五张手写 SVG 图 + 订单列表 ----------
+const SVG_W = 640;
+const cut = (s, n) => (String(s).length > n ? String(s).slice(0, n - 1) + '…' : String(s));
+
+/** 横向条形图：rows = [{ label, value, text, cls }]；无数据时给空状态 */
+function hbars(rows, labelW = 150) {
+  if (!rows.length) return `<p class="muted">${t('db.c.empty')}</p>`;
+  const rowH = 24, max = Math.max(...rows.map((r) => r.value), 1e-9), barW = SVG_W - labelW - 90;
+  const bars = rows.map((r, i) => {
+    const y = i * rowH + 4, w = Math.max(r.value > 0 ? 2 : 0, (r.value / max) * barW);
+    return `<g><title>${esc(r.label)}: ${esc(r.text)}</title><text class="ch-label" x="0" y="${y + 12}">${esc(cut(r.label, Math.floor(labelW / 7)))}</text><rect class="ch-bar ${r.cls || ''}" x="${labelW}" y="${y}" width="${w.toFixed(1)}" height="14" rx="3"/><text class="ch-val" x="${(labelW + w + 6).toFixed(1)}" y="${y + 12}">${esc(r.text)}</text></g>`;
+  }).join('');
+  return `<svg class="ch" viewBox="0 0 ${SVG_W} ${rows.length * rowH + 4}" role="img">${bars}</svg>`;
+}
+
+/** 每日花费（柱，左轴）+ 完成单数（折线，右轴） */
+function dailyChart(daily) {
+  if (!daily.some((d) => d.cost_usd > 0 || d.completed > 0)) return `<p class="muted">${t('db.c.empty')}</p>`;
+  const H = 200, L = 44, R = 36, T = 12, B = 26, pw = SVG_W - L - R, ph = H - T - B;
+  const maxC = Math.max(...daily.map((d) => d.cost_usd), 1e-9), maxN = Math.max(...daily.map((d) => d.completed), 1);
+  const step = pw / daily.length, bw = Math.max(3, step * 0.6);
+  const x = (i) => L + step * i + step / 2;
+  const bars = daily.map((d, i) => { const h = (d.cost_usd / maxC) * ph; return `<rect class="ch-bar" x="${(x(i) - bw / 2).toFixed(1)}" y="${(T + ph - h).toFixed(1)}" width="${bw.toFixed(1)}" height="${h.toFixed(1)}" rx="2"><title>${esc(d.date)} ${usd(d.cost_usd)}</title></rect>`; }).join('');
+  const pts = daily.map((d, i) => `${x(i).toFixed(1)},${(T + ph - (d.completed / maxN) * ph).toFixed(1)}`);
+  const dots = daily.map((d, i) => `<circle class="ch-dot" cx="${x(i).toFixed(1)}" cy="${(T + ph - (d.completed / maxN) * ph).toFixed(1)}" r="3"><title>${esc(d.date)} ${d.completed}</title></circle>`).join('');
+  const every = Math.ceil(daily.length / 8);
+  const xl = daily.map((d, i) => (i % every === 0 ? `<text class="ch-label" x="${x(i).toFixed(1)}" y="${H - 8}" text-anchor="middle">${esc(d.date.slice(5))}</text>` : '')).join('');
+  return `<svg class="ch" viewBox="0 0 ${SVG_W} ${H}" role="img"><line class="ch-axis" x1="${L}" y1="${T + ph}" x2="${SVG_W - R}" y2="${T + ph}"/>
+    <text class="ch-label" x="${L - 6}" y="${T + 8}" text-anchor="end">${esc(usd(maxC))}</text><text class="ch-label" x="${SVG_W - R + 6}" y="${T + 8}">${maxN}</text>
+    ${bars}<polyline class="ch-line" points="${pts.join(' ')}"/>${dots}${xl}</svg>
+    <div class="ch-legend"><span><i class="sw bar"></i>${t('db.c.daily.cost')}</span><span><i class="sw line"></i>${t('db.c.daily.done')}</span></div>`;
+}
+
+function phaseChart(phases) {
+  if (!phases.some((p) => p.n)) return `<p class="muted">${t('db.c.empty')}</p>`;
+  const rows = [];
+  for (const p of phases) {
+    const name = t(`db.phase.${p.phase}`);
+    rows.push({ label: `${name} ${t('db.p50')}`, value: p.p50_ms ?? 0, text: p.p50_ms == null ? t('db.nodata') : durFmt(p.p50_ms), cls: 'p50' });
+    rows.push({ label: `${name} ${t('db.p90')}`, value: p.p90_ms ?? 0, text: p.p90_ms == null ? t('db.nodata') : durFmt(p.p90_ms), cls: 'p90' });
+  }
+  return hbars(rows, 140);
+}
+
+function dashHtml(s) {
+  const k = s.kpi;
+  const card = (label, value, sub = '') => `<div class="kpi"><div class="kpi-v">${value}</div><div class="kpi-l">${label}</div>${sub ? `<div class="kpi-s muted">${sub}</div>` : ''}</div>`;
+  const na = t('db.nodata');
+  const roles = [
+    { label: t('db.role.manager'), value: s.by_role.manager, text: usd(s.by_role.manager), cls: '' },
+    { label: t('db.role.worker'), value: s.by_role.worker, text: usd(s.by_role.worker), cls: 'p50' },
+    ...(s.by_role.cold == null ? [] : [{ label: t('db.role.cold'), value: s.by_role.cold, text: usd(s.by_role.cold), cls: 'p90' }]),
+  ];
+  const fails = s.failures.map((f) => ({ label: I18N.has(`db.fail.${f.type}`) ? t(`db.fail.${f.type}`) : f.type, value: f.count, text: String(f.count), cls: 'bad' }));
+  const denied = s.denied_tools.map((d) => ({ label: `${d.tool} · ${d.reason.replace(/^工厂授权边界：/, '')}`, value: d.count, text: String(d.count), cls: 'bad' }));
+  const box = (title, body) => `<section class="db-box"><h3>${title}</h3>${body}</section>`;
+  const rows = s.orders.map((o) => `<tr class="db-row" data-order="${esc(o.id)}"><td><a href="#/order/${esc(o.id)}/trace">${esc(o.id)}</a></td><td>${esc(o.title)}</td><td><span class="badge ${esc(o.status)}">${STATUS[o.status] || esc(o.status)}</span></td><td>${usd(o.cost_usd)}</td><td>${fmt(o.at)}</td><td>${o.attempts}</td></tr>`).join('');
+  return `<div class="db-kpis">
+      ${card(t('db.kpi.completed'), k.completed)}${card(t('db.kpi.total_cost'), usd(k.total_cost_usd))}${card(t('db.kpi.avg_cost'), k.avg_cost_usd == null ? na : usd(k.avg_cost_usd))}
+      ${card(t('db.kpi.avg_delivery'), k.avg_delivery_ms == null ? na : durFmt(k.avg_delivery_ms))}
+      ${card(t('db.kpi.first_pass'), k.first_pass_rate == null ? na : `${Math.round(k.first_pass_rate * 100)}%`, k.first_pass.total ? t('db.kpi.first_pass.sub', { p: k.first_pass.passed, n: k.first_pass.total }) : '')}
+      ${card(t('db.kpi.waiting'), durFmt(k.waiting_ms))}</div>
+    <div class="db-grid">
+      ${box(t('db.c.daily'), dailyChart(s.daily))}
+      ${box(t('db.c.roles'), hbars(roles, 90) + (s.by_role.cold == null ? `<p class="muted">${t('db.role.cold.na')}</p>` : ''))}
+      ${box(t('db.c.phases'), phaseChart(s.phases))}
+      ${box(t('db.c.failures'), hbars(fails, 130))}
+      ${box(t('db.c.denied'), hbars(denied, 300))}</div>
+    <section class="db-box"><h3>${t('db.orders')}</h3>
+      <table class="db-table"><thead><tr><th>${t('db.th.id')}</th><th>${t('db.th.title')}</th><th>${t('db.th.status')}</th><th>${t('db.th.cost')}</th><th>${t('db.th.at')}</th><th>${t('db.th.attempts')}</th></tr></thead><tbody>${rows}</tbody></table></section>`;
+}
+
+async function renderDashboard() {
+  const ranges = ['24h', '7d', '30d'];
+  $('#main').innerHTML = `<div class="panel db"><div class="dh"><div><h1>${t('db.title')}</h1><p class="muted">${t('db.intro')}</p></div>
+    <div class="db-range">${ranges.map((r) => `<button class="btn small ${state.dashRange === r ? 'primary' : ''}" data-range="${r}">${t(`db.range.${r}`)}</button>`).join('')}</div></div>
+    <div id="db-body"><p class="muted">${t('db.loading')}</p></div></div>`;
+  const s = await api(`/api/dashboard?range=${state.dashRange}`);
+  const body = $('#db-body');
+  if (!body) return; // 加载期间已切走
+  body.innerHTML = s.empty ? `<p class="empty">${t('db.empty')}</p>` : dashHtml(s);
+}
+
+$('#main').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-range]');
+  if (b) { state.dashRange = b.dataset.range; renderDashboard().catch((err) => toast(err.message, true)); return; }
+  const row = e.target.closest('.db-row');
+  if (row && !e.target.closest('a')) location.hash = `#/order/${row.dataset.order}/trace`;
+});
+
 // ---------- 路由 ----------
 async function route() {
   const h = location.hash || '#/';
-  const m = h.match(/^#\/order\/([\w-]+)/);
+  const m = h.match(/^#\/order\/([\w-]+)(?:\/(trace))?/);
   try {
     if (m) {
       if (state.detail?.order?.id !== m[1]) state.tab = 'contract';
+      if (m[2]) state.tab = m[2];
       await loadDetail(m[1]);
       if (state.detail.order.status === 'WAITING_USER' && state.detail.order.waiting?.type === 'final_accept' && state.tab === 'contract') { state.tab = 'reports'; renderDetail(); }
     } else {
       state.detail = null; renderList();
       if (h === '#/new') await renderNew();
+      else if (h === '#/dashboard') await renderDashboard();
       else if (h === '#/lessons') await renderLessons();
       else if (h === '#/whitelist') await renderWhitelist();
       else {

@@ -321,6 +321,58 @@ label .muted { font-weight: 400; }
 .thumb-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; line-height: 16px; text-align: center; font-size: 13px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer; }
 .thumb-x:hover { color: var(--text); border-color: var(--muted); }
 
+/* Dashboard / Trace：次要/中性风格，只用现有变量。
+   深色：--panel #0f1629 / --panel-2 #172038 / --line #26335a / --muted #9aa7c7 / --accent #22e5ff / --neon-2 #a855f7 / --info #c4b5fd / --bad #ff6b8a / --ok #4ff0a0
+   浅色：#ffffff / #e9edf7 / #d5dbec / #55607e / #0b5fc4 / #7c3aed / #5b32c8 / #b3261e / #17703f */
+.panel.db { max-width: 1100px; }
+.db-range { display: flex; gap: 6px; }
+.db-kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; margin: 14px 0; }
+.kpi { background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.kpi-v { font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.kpi-l { font-size: 12px; color: var(--muted); margin-top: 2px; }
+.kpi-s { font-size: 11.5px; }
+.db-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr)); gap: 12px; margin-bottom: 14px; }
+@media (max-width: 600px) { .db-grid { grid-template-columns: 1fr; } }
+.db-box { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 14px; overflow-x: auto; }
+.db-box h3 { font-size: 13px; margin: 0 0 8px; color: var(--muted); font-weight: 600; }
+.ch { width: 100%; height: auto; display: block; }
+.ch text { font-size: 11px; }
+.ch-label { fill: var(--muted); }
+.ch-val { fill: var(--text); font-variant-numeric: tabular-nums; }
+.ch-axis { stroke: var(--line); stroke-width: 1; }
+.ch-bar { fill: var(--accent); opacity: .75; }
+.ch-bar.p50 { fill: var(--info); }
+.ch-bar.p90 { fill: var(--muted); }
+.ch-bar.bad { fill: var(--bad); }
+.ch-line { fill: none; stroke: var(--neon-2); stroke-width: 2; }
+.ch-dot { fill: var(--neon-2); }
+.ch-legend { display: flex; gap: 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.ch-legend .sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; vertical-align: -1px; }
+.ch-legend .sw.bar { background: var(--accent); opacity: .75; }
+.ch-legend .sw.line { background: var(--neon-2); }
+.db-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.db-table th, .db-table td { padding: 5px 8px; text-align: left; border-bottom: 1px solid var(--line); }
+.db-table th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.db-row { cursor: pointer; }
+.db-row:hover { background: var(--glow-soft); }
+
+.tr-step { background: var(--panel); border: 1px solid var(--line); border-radius: 9px; margin-bottom: 8px; padding: 6px 12px; }
+.tr-step[open] { border-color: var(--muted); }
+.tr-step > summary { cursor: pointer; display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; font-size: 12.5px; }
+.tr-role { font-weight: 600; min-width: 110px; }
+.tr-step.manager .tr-role { color: var(--accent); }
+.tr-step.worker .tr-role { color: var(--info); }
+.tr-step.cold .tr-role { color: var(--neon-2); }
+.tr-stat b { font-variant-numeric: tabular-nums; font-weight: 600; }
+.tr-bad { color: var(--bad); }
+.tr-calls { list-style: none; padding: 0; margin: 8px 0 4px; font-size: 12.5px; }
+.tr-calls li { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 3px 0; border-top: 1px solid var(--line); }
+.tr-verdict { min-width: 64px; font-size: 11.5px; color: var(--muted); }
+.tr-calls li.ok .tr-verdict { color: var(--ok); }
+.tr-calls li.bad .tr-verdict { color: var(--bad); font-weight: 600; }
+.tr-arg { color: var(--muted); word-break: break-all; font-family: var(--mono); font-size: 12px; }
+.tr-reason { flex-basis: 100%; color: var(--bad); font-size: 12px; padding-left: 74px; }
+
 /* 教训的适用范围 */
 .lesson .scope { padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); }
 .lesson .scope.all { color: var(--ok); border-color: var(--ok); }
