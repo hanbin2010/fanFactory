@@ -11,7 +11,7 @@ import { runClaude } from './claude.ts';
 import { contractGate, reportStatus, runChecks } from './checks.ts';
 import { CONTRACTS, LAW, LESSONS, loadConfig } from './config.ts';
 import { discussProblem } from './discuss.ts';
-import { commitAll, diff, ensureWorktree, merge, removeWorktree, repoProblem } from './git.ts';
+import { beginConflictMerge, commitAll, diff, ensureWorktree, merge, MergeConflictError, removeWorktree, repoProblem } from './git.ts';
 import { notify } from './notify.ts';
 import { stopPreview } from './preview.ts';
 import { coldVerifierPolicy, managerPolicy, PROFILES, type Profile, settingsFor, workerPolicy } from './policy.ts';
@@ -737,6 +737,21 @@ export async function userAction(id: string, action: string, body: { text?: stri
         });
         store.event(id, 'merged', 'user', `终验通过并合并（${commit.slice(0, 8)}）${text ? `：${text}` : ''}`);
       } catch (e) {
+        if (e instanceof MergeConflictError) {
+          // 冲突不让订单卡死：在本单 worktree 里合入最新主线，带着冲突退回返工
+          await stopPreview(id);
+          const { files, mainHead } = await beginConflictMerge(o.repo, o.git!.worktree);
+          store.update(id, (x) => {
+            x.git!.base = mainHead; // 之后的 diff/检查以最新主线为基线
+            x.attempts = 0;
+            queueTask(x, 'rework', {
+              failed_items: [`与主线冲突，需合并双方改动：${files.join(', ')}`],
+              conflict_files: files,
+            });
+          });
+          store.event(id, 'merge_conflict', 'scheduler', `终验合并时与主线冲突（${files.join(', ')}）。主线未改动；已在本单分支合入最新主线，退回返工解决冲突，完成后重新验收`);
+          return;
+        }
         store.event(id, 'merge_failed', 'scheduler', `合并失败：${(e as Error).message}`);
         throw new Error(`合并失败：${(e as Error).message}`);
       }

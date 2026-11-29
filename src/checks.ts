@@ -4,6 +4,7 @@
  */
 import { exec } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { changedFiles } from './git.ts';
 import { repoConfig } from './policy.ts';
@@ -48,6 +49,14 @@ export async function runChecks(opts: {
   const hit = files.filter((f) => opts.forbidden.some((p) => f === p || f.startsWith(p.replace(/\/?$/, '/'))));
   results.push({ name: '未触碰不许动的模块', ok: hit.length === 0, output: hit.length ? `越界文件：${hit.join(', ')}` : `改动文件 ${files.length} 个` });
   results.push({ name: '未修改 .factory.json', ok: !files.includes('.factory.json'), output: '' });
+  const markers = files.filter((f) => {
+    try {
+      return /^(<{7}|>{7})( |$)/m.test(readFileSync(join(worktree, f), 'utf8'));
+    } catch {
+      return false; // 已删除或二进制
+    }
+  });
+  results.push({ name: '无残留冲突标记', ok: markers.length === 0, output: markers.length ? `含 <<<<<<< / >>>>>>>：${markers.join(', ')}` : '' });
 
   if (opts.kind === 'probe') {
     results.push({ name: '探针为只读：仓库无改动', ok: files.length === 0, output: files.join(', ') || '无改动' });

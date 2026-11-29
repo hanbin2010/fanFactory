@@ -207,6 +207,9 @@ export function managerPrompt(o: Order, dir: string, kind: ManagerTaskKind, p: R
           `未通过项：\n${((p.failed_items as string[]) ?? []).map((x) => `- ${x}`).join('\n')}`,
           o.verify?.evidence_file ? `证据表：${o.verify.evidence_file}` : '',
           '只针对未通过项写返工指令，不整单重来。',
+          Array.isArray(p.conflict_files) && p.conflict_files.length
+            ? `【合并冲突】终验合并时与主线冲突。调度器已在本单 worktree 里执行了 git merge（最新主线），冲突文件里留有 <<<<<<< / ======= / >>>>>>> 标记：${(p.conflict_files as string[]).join('、')}。先读这些文件，弄清主线那边加了什么（看时间线和 git log），再写指令：让工人在每处冲突保留双方意图、删掉全部冲突标记、跑检查命令。工人不碰 git，调度器会提交并完成这次合并。`
+            : '',
         );
       parts.push(
         `指令写到：${instr}（必须先落盘，调度器只发送这个文件）`,
