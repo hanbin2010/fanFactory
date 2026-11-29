@@ -139,6 +139,7 @@
 
     // Dashboard 总览 + Trace 页签
     'tab.trace': 'Trace',
+    'tab.diff': '代码改动', 'df.loading': '加载中…', 'df.empty': '暂无改动', 'df.truncated': '已截断：改动超过 500 KB，只显示前面一部分。', 'df.hint': '查看本单代码改动 →',
     'fmt.s': '{n} 秒', 'fmt.m': '{n} 分', 'fmt.h': '{n} 小时', 'fmt.d': '{n} 天',
     
     'db.range.24h': '24 小时', 'db.range.7d': '7 天', 'db.range.30d': '30 天',
@@ -400,6 +401,7 @@
 
     // ダッシュボード + Trace タブ
     'tab.trace': 'Trace',
+    'tab.diff': 'コード変更', 'df.loading': '読み込み中…', 'df.empty': '変更はありません', 'df.truncated': '切り詰め済み：変更が 500 KB を超えたため、先頭部分のみ表示しています。', 'df.hint': 'この注文のコード変更を見る →',
     'fmt.s': '{n}秒', 'fmt.m': '{n}分', 'fmt.h': '{n}時間', 'fmt.d': '{n}日',
     
     'db.range.24h': '24時間', 'db.range.7d': '7日間', 'db.range.30d': '30日間',

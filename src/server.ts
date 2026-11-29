@@ -5,7 +5,7 @@ import { IMAGE_BODY_LIMIT, parseImages, readAttachment } from './attachments.ts'
 import { contractGate } from './checks.ts';
 import { loadConfig, ROOT } from './config.ts';
 import { handleDashboard, handleTrace } from './dashboard.ts';
-import { repoProblem } from './git.ts';
+import { branchDiff, repoProblem } from './git.ts';
 import { addSseClient, broadcast } from './notify.ts';
 import { getPreview, PreviewError, previewSettings, startPreview, stopPreview } from './preview.ts';
 import { PROFILE_DESC, previewConfig, repoConfig } from './policy.ts';
@@ -145,6 +145,16 @@ export async function handlePreview(method: string, o: Order | undefined, hostHe
   }
 }
 
+/** 只读：本单分支相对主线的改动。repo 与分支只取自订单记录，不读任何请求参数；无分支返回空结果 */
+export async function handleDiff(o: Order | undefined): Promise<{ code: number; body: unknown }> {
+  if (!o) return { code: 404, body: { error: '订单不存在' } };
+  try {
+    return { code: 200, body: await branchDiff(o.repo, o.git?.branch) };
+  } catch (e) {
+    return { code: 500, body: { error: (e as Error).message } };
+  }
+}
+
 /** 下单页仓库清单：GET 取清单；POST 添加（服务端用 repoProblem 校验，幂等）；DELETE 删除（defaultRepo 不可删，幂等） */
 export async function handleRepos(method: string, rawPath: unknown, defaultRepo = loadConfig().defaultRepo): Promise<{ code: number; body: unknown }> {
   const list = () => ({ defaultRepo, repos: store.repos() });
@@ -217,6 +227,12 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
   let m = path.match(/^\/api\/orders\/([\w-]+)\/trace$/);
   if (m && method === 'GET') {
     const r = handleTrace(m[1], store.get(m[1]), orderDir);
+    return send(res, r.code, r.body);
+  }
+
+  m = path.match(/^\/api\/orders\/([\w-]+)\/diff$/);
+  if (m && method === 'GET') {
+    const r = await handleDiff(store.get(m[1]));
     return send(res, r.code, r.body);
   }
 

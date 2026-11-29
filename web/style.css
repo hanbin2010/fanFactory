@@ -243,6 +243,18 @@ body.side-off .list { visibility: hidden; padding: 0; border: 0; }
 .tab.on { color: var(--text); border-bottom-color: var(--sky); }
 .pane { padding: 18px 0; }
 
+/* 代码改动页签：增绿删红，其余中性，全部沿用主题变量 */
+.diff .df-stat { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; overflow-x: auto; font: 12px var(--mono); color: var(--muted); }
+.diff .df-patch { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; font: 12px/1.55 var(--mono); }
+.df-line { white-space: pre; padding: 0 12px; min-width: max-content; color: var(--text); }
+.df-add { background: var(--ok-bg); color: var(--ok); }
+.df-del { background: var(--bad-bg); color: var(--bad); }
+.df-hunk { background: var(--info-bg); color: var(--info); }
+.df-file { background: var(--panel-3); color: var(--text); font-weight: 600; margin-top: 8px; padding-top: 3px; padding-bottom: 3px; }
+.df-meta { color: var(--muted); }
+.df-ctx { color: var(--muted); }
+.df-trunc { background: var(--warn-bg); color: var(--warn); border: 1px solid var(--amber-line); border-radius: 8px; padding: 6px 12px; margin-bottom: 10px; font-size: 13px; }
+
 .doc { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 20px; margin-bottom: 14px; overflow-x: auto; }
 .doc .doch { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font: 12px var(--mono); border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 6px; flex-wrap: wrap; }
 .md h1 { font-size: 17px; } .md h2 { font-size: 15px; margin-top: 18px; } .md h3 { font-size: 14px; }
