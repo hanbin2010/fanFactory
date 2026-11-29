@@ -95,10 +95,11 @@ function recover() {
   }
 }
 
-function tick() {
+/** 导出仅供测试 */
+export function tick() {
   for (const o of store.list()) {
     if (!o.task || o.manager.running || managersRunning.has(o.id)) continue;
-    if (o.status === 'HANDOVER' || o.status === 'CANCELLED') continue;
+    if (o.status === 'DRAFT' || o.status === 'HANDOVER' || o.status === 'CANCELLED') continue;
     if (managersRunning.size >= cfg().maxManagers) break;
     const retryAfter = (o.task.payload._retry_after as string | undefined) ?? '';
     if (retryAfter && retryAfter > now()) continue;
@@ -617,6 +618,16 @@ export async function userAction(id: string, action: string, body: { text?: stri
     });
     if (o.git) await removeWorktree(o.repo, o.git.worktree);
     store.event(id, 'cancelled', 'user', `签字人取消订单${text ? `：${text}` : ''}`);
+    return;
+  }
+
+  if (action === 'submit') {
+    if (o.status !== 'DRAFT') throw new Error('只有草稿可以正式提交');
+    store.update(id, (x) => {
+      x.status = 'NEW';
+      x.task = { kind: 'triage', payload: {}, tries: 0, queued_at: now() };
+    });
+    store.event(id, 'submitted', 'user', '签字人正式提交草稿，交给厂长分诊');
     return;
   }
 

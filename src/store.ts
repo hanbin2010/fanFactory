@@ -39,7 +39,7 @@ class Store extends EventEmitter {
     return this.orders.get(id);
   }
 
-  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'title'>): Order {
+  create(init: Pick<Order, 'requirement' | 'source' | 'pointers' | 'repo' | 'important' | 'title'>, opts: { draft?: boolean } = {}): Order {
     const d = new Date();
     const stamp = d.toISOString().slice(0, 10).replaceAll('-', '');
     const seq = this.list().filter((o) => o.id.startsWith(stamp)).length + 1;
@@ -48,9 +48,9 @@ class Store extends EventEmitter {
       id,
       created_at: now(),
       updated_at: now(),
-      status: 'NEW',
+      status: opts.draft ? 'DRAFT' : 'NEW',
       ...init,
-      task: { kind: 'triage', payload: {}, tries: 0, queued_at: now() },
+      task: opts.draft ? null : { kind: 'triage', payload: {}, tries: 0, queued_at: now() },
       waiting: null,
       contract: { versions: [], phase: 'none' },
       manager: { session_id: randomUUID(), started: false, running: false, cost_usd: 0, failures: 0 },
@@ -63,7 +63,8 @@ class Store extends EventEmitter {
     };
     mkdirSync(orderDir(id), { recursive: true });
     this.orders.set(id, o);
-    this.event(id, 'created', 'user', '下单：原始需求已收录');
+    // event() 经 update() 原子落盘，草稿因此立即持久化
+    this.event(id, 'created', 'user', opts.draft ? '仅保存：草稿已登记，尚未提交分诊' : '下单：原始需求已收录');
     return o;
   }
 

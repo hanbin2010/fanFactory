@@ -11,7 +11,7 @@
     'nav.lessons': '教训',
     'nav.whitelist': '小单白名单',
 
-    'status.NEW': '新单', 'status.TRIAGING': '厂长分诊', 'status.WAITING_USER': '待你处理', 'status.DISPATCHING': '厂长派工',
+    'status.DRAFT': '草稿', 'status.NEW': '新单', 'status.TRIAGING': '厂长分诊', 'status.WAITING_USER': '待你处理', 'status.DISPATCHING': '厂长派工',
     'status.WORKING': '工人干活', 'status.VERIFYING': '验收中', 'status.HANDOVER': '交接讨论中', 'status.RECONCILING': '对账中',
     'status.DONE': '已完成', 'status.CANCELLED': '已取消',
     'kind.small': '小单', 'kind.probe': '探针', 'kind.delivery': '交付',
@@ -23,7 +23,7 @@
     'ago.s': '{n} 秒前', 'ago.m': '{n} 分钟前', 'ago.h': '{n} 小时前', 'ago.d': '{n} 天前',
 
     'count.waiting': '待你处理', 'count.busy': '进行中', 'count.handover': '交接中', 'count.done': '已完成', 'count.cost': '累计花费',
-    'group.waiting': '待你处理', 'group.handover': '交接讨论中', 'group.busy': '进行中', 'group.done': '已完成', 'group.cancelled': '已取消',
+    'group.draft': '草稿（未提交）', 'group.waiting': '待你处理', 'group.handover': '交接讨论中', 'group.busy': '进行中', 'group.done': '已完成', 'group.cancelled': '已取消',
     'list.empty': '还没有订单。<br><a href="#/new">下第一单 →</a>',
     'meta.probe': '·侦察', 'meta.important': '重要', 'meta.heartbeat': '心跳 {ago}',
 
@@ -37,6 +37,8 @@
     'new.important': '重要订单（验收时加冷验证，多花一次调用）',
     'new.submit': '提交，交给厂长分诊',
     'toast.ordered': '已下单 {id}，厂长分诊中',
+    'new.draft': '仅保存（不提交）',
+    'toast.drafted': '已保存草稿 {id}，尚未提交；在详情页点「正式提交」才开始分诊',
 
     'ap.title': '{wait} · 等待 {ago}',
     'ap.sign.q': '厂长起草了<b>{kind}契约</b>（{ttype}{cat}）。请读下面的签字页；附件是给厂长和工人的细节，可不读。',
@@ -92,12 +94,13 @@
     'dt.phase': '（侦察阶段）',
     'dt.attempts': '尝试 {a}/{m}',
     'dt.cost': '花费 ${c} / 预算 ${b}',
+    'dt.submit': '正式提交',
     'dt.cancel': '取消',
     'dt.source': '来源：{s}', 'dt.pointers': '指针：{p}', 'dt.repo': '仓库：{r}',
     'cf.cancel': '确定取消这个订单？进行中的工人会被终止。',
     'toast.needcomment': '请先写明意见',
     'toast.act.approve': '已签字', 'toast.act.edit': '已修改并签字', 'toast.act.reject': '已打回', 'toast.act.respond': '已回答，厂长继续',
-    'toast.act.cancel': '已取消', 'toast.act.handover': '已交接', 'toast.act.reclaim': '已收回', 'toast.act.default': '完成',
+    'toast.act.submit': '已正式提交，厂长分诊中', 'toast.act.cancel': '已取消', 'toast.act.handover': '已交接', 'toast.act.reclaim': '已收回', 'toast.act.default': '完成',
 
     'ls.status.candidate': '候选', 'ls.status.approved': '已签字', 'ls.status.rejected': '已驳回/退役',
     'ls.kind.default': '默认验收项', 'ls.kind.rule': '规则',
@@ -133,7 +136,7 @@
     'nav.lessons': '教訓',
     'nav.whitelist': '小口案件ホワイトリスト',
 
-    'status.NEW': '新規', 'status.TRIAGING': '工場長が仕分け中', 'status.WAITING_USER': '要対応', 'status.DISPATCHING': '工場長が作業割当中',
+    'status.DRAFT': '下書き', 'status.NEW': '新規', 'status.TRIAGING': '工場長が仕分け中', 'status.WAITING_USER': '要対応', 'status.DISPATCHING': '工場長が作業割当中',
     'status.WORKING': '作業員が作業中', 'status.VERIFYING': '検収中', 'status.HANDOVER': '引き継ぎ協議中', 'status.RECONCILING': '突合中',
     'status.DONE': '完了', 'status.CANCELLED': 'キャンセル済み',
     'kind.small': '小口案件', 'kind.probe': 'プローブ', 'kind.delivery': '納品',
@@ -145,7 +148,7 @@
     'ago.s': '{n}秒前', 'ago.m': '{n}分前', 'ago.h': '{n}時間前', 'ago.d': '{n}日前',
 
     'count.waiting': '要対応', 'count.busy': '進行中', 'count.handover': '引き継ぎ中', 'count.done': '完了', 'count.cost': '累計費用',
-    'group.waiting': '要対応', 'group.handover': '引き継ぎ協議中', 'group.busy': '進行中', 'group.done': '完了', 'group.cancelled': 'キャンセル済み',
+    'group.draft': '下書き（未送信）', 'group.waiting': '要対応', 'group.handover': '引き継ぎ協議中', 'group.busy': '進行中', 'group.done': '完了', 'group.cancelled': 'キャンセル済み',
     'list.empty': '注文はまだありません。<br><a href="#/new">最初の注文を出す →</a>',
     'meta.probe': '·偵察', 'meta.important': '重要', 'meta.heartbeat': 'ハートビート {ago}',
 
@@ -159,6 +162,8 @@
     'new.important': '重要注文（検収時にコールド検証を追加。呼び出しが1回増えます）',
     'new.submit': '送信して工場長の仕分けへ',
     'toast.ordered': '{id} を発注しました。工場長が仕分け中です',
+    'new.draft': '保存のみ（送信しない）',
+    'toast.drafted': '下書き {id} を保存しました。まだ送信されていません。詳細ページで「正式送信」を押すと仕分けが始まります',
 
     'ap.title': '{wait} · 待機開始 {ago}',
     'ap.sign.q': '工場長が<b>{kind}契約</b>を起草しました（{ttype}{cat}）。下の署名ページをお読みください。添付は工場長・作業者向けの詳細で、読まなくても構いません。',
@@ -214,12 +219,13 @@
     'dt.phase': '（偵察フェーズ）',
     'dt.attempts': '試行 {a}/{m}',
     'dt.cost': '費用 ${c} / 予算 ${b}',
+    'dt.submit': '正式送信',
     'dt.cancel': 'キャンセル',
     'dt.source': '出所：{s}', 'dt.pointers': 'ポインタ：{p}', 'dt.repo': 'リポジトリ：{r}',
     'cf.cancel': 'この注文をキャンセルしますか？作業中の作業員は終了させられます。',
     'toast.needcomment': '先に意見を書いてください',
     'toast.act.approve': '署名しました', 'toast.act.edit': '修正して署名しました', 'toast.act.reject': '差し戻しました', 'toast.act.respond': '回答しました。工場長が続行します',
-    'toast.act.cancel': 'キャンセルしました', 'toast.act.handover': '引き継ぎました', 'toast.act.reclaim': '制御を戻しました', 'toast.act.default': '完了しました',
+    'toast.act.submit': '正式に送信しました。工場長が仕分け中です', 'toast.act.cancel': 'キャンセルしました', 'toast.act.handover': '引き継ぎました', 'toast.act.reclaim': '制御を戻しました', 'toast.act.default': '完了しました',
 
     'ls.status.candidate': '候補', 'ls.status.approved': '署名済み', 'ls.status.rejected': '却下/廃止',
     'ls.kind.default': '既定の検収項目', 'ls.kind.rule': 'ルール',

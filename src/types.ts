@@ -1,4 +1,5 @@
 export type Status =
+  | 'DRAFT' // 草稿，已登记、未提交分诊
   | 'NEW' // 刚下单，等厂长分诊
   | 'TRIAGING' // 厂长分诊/起草契约中
   | 'WAITING_USER' // 等本人：签字 / 回答 / 终验

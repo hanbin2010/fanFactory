@@ -165,7 +165,7 @@ async function api(req: IncomingMessage, res: ServerResponse, path: string) {
     const problem = await repoProblem(repo);
     if (problem) return send(res, 400, { error: problem });
     const title = requirement.split('\n')[0].slice(0, 40);
-    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, title });
+    const o = store.create({ requirement, source: b.source?.trim() || undefined, pointers: b.pointers?.trim() || undefined, repo, important: !!b.important, title }, { draft: b.draft === true });
     return send(res, 201, summary(o));
   }
 
