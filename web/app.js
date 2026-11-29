@@ -135,7 +135,12 @@ async function refreshList() {
 }
 
 // ---------- 下单 ----------
-function renderNew() {
+async function renderNew(select) {
+  // 仓库清单来自服务端（defaultRepo + 持久化清单）；select：重绘后要选中的路径
+  let info = { defaultRepo: state.status?.defaultRepo || '', repos: [] };
+  try { info = await api('/api/repos'); } catch (err) { toast(err.message, true); }
+  const all = [info.defaultRepo, ...info.repos.filter((p) => p !== info.defaultRepo)].filter(Boolean);
+  const repoOpts = all.map((p) => `<option value="${esc(p)}" ${p === select ? 'selected' : ''}>${esc(p === info.defaultRepo ? t('new.repo.default', { p }) : p)}</option>`).join('');
   $('#main').innerHTML = `<form id="new-form" class="panel">
     <h1>${t('new.title')}</h1>
     <p class="muted">${t('new.intro')}</p>
@@ -143,19 +148,41 @@ function renderNew() {
     <textarea name="requirement" required rows="7" placeholder="${esc(t('new.req.ph'))}"></textarea>
     <div class="row2">
       <div><label>${t('new.source.label')} <span class="muted">${t('new.opt')}</span></label><input name="source"></div>
-      <div><label>${t('new.repo.label')} <span class="muted">${t('new.repo.hint')}</span></label><input name="repo" placeholder="${esc(state.status?.defaultRepo || '')}"></div>
+      <div><label>${t('new.repo.label')} <span class="muted">${t('new.repo.hint')}</span></label><select name="repo">${repoOpts}</select>
+        <div class="row2" style="margin-top:6px"><input name="newrepo" placeholder="${esc(t('new.repo.ph'))}"><span style="display:flex;gap:6px"><button class="btn small" type="button" id="repo-add">${t('new.repo.add')}</button><button class="btn small danger" type="button" id="repo-del">${t('new.repo.del')}</button></span></div></div>
     </div>
     <label>${t('new.pointers.label')} <span class="muted">${t('new.pointers.hint')}</span></label>
     <input name="pointers">
     <label class="check"><input type="checkbox" name="important"> ${t('new.important')}</label>
+    <label class="check"><input type="checkbox" name="discuss_first"> ${t('new.discuss')}</label>
     <p style="display:flex;gap:8px"><button class="btn primary" type="submit">${t('new.submit')}</button><button class="btn draft" type="submit" data-draft="1">${t('new.draft')}</button></p>
   </form>`;
+  const f0 = $('#new-form');
+  // 重绘会重建表单：保留已填的其它字段，只换仓库下拉
+  const keep = () => Object.fromEntries([...f0.elements].filter((x) => x.name && x.name !== 'repo' && x.name !== 'newrepo').map((x) => [x.name, x.type === 'checkbox' ? x.checked : x.value]));
+  const reload = async (sel) => {
+    const d = keep();
+    await renderNew(sel);
+    for (const x of $('#new-form').elements) if (x.name && x.name in d) { if (x.type === 'checkbox') x.checked = d[x.name]; else x.value = d[x.name]; }
+  };
+  const addRepo = async () => {
+    const p = f0.elements.newrepo.value.trim();
+    if (!p) { toast(t('toast.repo.needpath'), true); return; }
+    try { await api('/api/repos', { method: 'POST', body: { path: p } }); toast(t('toast.repo.added', { p })); await reload(p); } catch (err) { toast(err.message, true); }
+  };
+  $('#repo-add').onclick = addRepo;
+  f0.elements.newrepo.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); addRepo(); } });
+  $('#repo-del').onclick = async () => {
+    const p = f0.elements.repo.value;
+    if (p === info.defaultRepo) { toast(t('new.repo.nodel'), true); return; }
+    try { await api('/api/repos', { method: 'DELETE', body: { path: p } }); toast(t('toast.repo.deleted', { p })); await reload(); } catch (err) { toast(err.message, true); }
+  };
   $('#new-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
     const draft = e.submitter?.dataset.draft === '1';
     try {
-      const o = await api('/api/orders', { method: 'POST', body: { requirement: f.get('requirement'), source: f.get('source'), repo: f.get('repo'), pointers: f.get('pointers'), important: f.get('important') === 'on', ...(draft ? { draft: true } : {}) } });
+      const o = await api('/api/orders', { method: 'POST', body: { requirement: f.get('requirement'), source: f.get('source'), repo: f.get('repo'), pointers: f.get('pointers'), important: f.get('important') === 'on', discuss_first: f.get('discuss_first') === 'on', ...(draft ? { draft: true } : {}) } });
       toast(t(draft ? 'toast.drafted' : 'toast.ordered', { id: o.id }));
       location.hash = `#/order/${o.id}`;
     } catch (err) { toast(err.message, true); }
@@ -310,7 +337,7 @@ function renderDetail() {
   const pane = { contract: tabContract, timeline: tabTimeline, reports: tabReports, reconcile: tabReconcile }[state.tab](d);
   $('#main').innerHTML = `
     <div class="dh"><div><h1>${esc(o.title)}</h1>
-      <div class="meta"><span>${o.id}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>
+      <div class="meta"><span>${o.id}</span><span class="badge ${o.status} ${live ? 'pulse' : ''}">${STATUS[o.status]}</span>${o.contract.kind ? `<span>${KIND[o.contract.kind]}${o.contract.phase === 'probe' ? t('dt.phase') : ''}</span>` : ''}${o.contract.task_type ? `<span>${TTYPE[o.contract.task_type]}</span>` : ''}${o.important ? `<span>${t('meta.important')}</span>` : ''}${o.discuss_first ? `<span>${t('meta.discuss')}</span>` : ''}<span>${t('dt.attempts', { a: o.attempts, m: state.status?.maxAttempts ?? 3 })}</span><span>${t('dt.cost', { c: o.cost_usd.toFixed(2), b: (o.budget_usd ?? state.status?.maxOrderUsd ?? 5).toFixed(2) })}</span>${live ? `<span>${live}</span>` : ''}</div></div>
       <div>${o.status === 'DRAFT' ? `<button class="btn small primary" data-act="submit">${t('dt.submit')}</button> ` : ''}${o.status !== 'DRAFT' && o.status !== 'HANDOVER' && o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' && d.handover_cmd && !o.manager.running && o.status !== 'WORKING' ? `<button class="btn small" data-act="handover">${t('ap.handover')}</button>` : ''}
       ${o.status !== 'DONE' && o.status !== 'CANCELLED' && o.status !== 'WAITING_USER' ? ` <button class="btn small danger" data-act="cancel">${t('dt.cancel')}</button>` : ''}</div></div>
     <div class="req">${esc(o.requirement)}${o.source ? `\n\n${t('dt.source', { s: esc(o.source) })}` : ''}${o.pointers ? `\n${t('dt.pointers', { p: esc(o.pointers) })}` : ''}\n${t('dt.repo', { r: esc(o.repo) })}</div>
@@ -428,7 +455,7 @@ async function route() {
       if (state.detail.order.status === 'WAITING_USER' && state.detail.order.waiting?.type === 'final_accept' && state.tab === 'contract') { state.tab = 'reports'; renderDetail(); }
     } else {
       state.detail = null; renderList();
-      if (h === '#/new') renderNew();
+      if (h === '#/new') await renderNew();
       else if (h === '#/lessons') await renderLessons();
       else if (h === '#/whitelist') await renderWhitelist();
       else {
@@ -474,7 +501,7 @@ async function switchLang(l) {
       if (apDraft.opt != null) { const r = [...document.querySelectorAll('input[name="a-opt"]')].find((x) => x.value === apDraft.opt); if (r) r.checked = true; }
     }
   } else if (formDraft) {
-    renderNew();
+    await renderNew(formDraft.repo);
     for (const x of $('#new-form').elements) if (x.name && x.name in formDraft) { if (x.type === 'checkbox') x.checked = formDraft[x.name]; else x.value = formDraft[x.name]; }
   } else if (wlDraft) {
     await renderWhitelist(wlDraft);

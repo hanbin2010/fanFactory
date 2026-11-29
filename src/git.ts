@@ -70,11 +70,59 @@ export async function diff(worktree: string, base: string): Promise<string> {
   return git(worktree, 'diff', '--stat', '--patch', `${base}..HEAD`);
 }
 
+/** 与主线有冲突：主线一个字没动，冲突交给本单返工解决 */
+export class MergeConflictError extends Error {
+  files: string[];
+  constructor(files: string[]) {
+    super(`与主线冲突：${files.join(', ')}`);
+    this.files = files;
+  }
+}
+
+/** 不碰工作区地试合并（git merge-tree），返回冲突文件；无冲突返回 [] */
+export async function mergeConflicts(repo: string, branch: string): Promise<string[]> {
+  try {
+    await pexec('git', ['merge-tree', '--write-tree', '--name-only', await mainBranch(repo), branch], { cwd: repo });
+    return [];
+  } catch (e: any) {
+    if (e.code !== 1) throw e; // 1 = 有冲突；其他是真错误
+    // 输出：第一行是树对象，之后是冲突文件名，空行后是说明
+    const lines = String(e.stdout ?? '').split('\n');
+    const files: string[] = [];
+    for (const l of lines.slice(1)) {
+      if (!l.trim()) break;
+      files.push(l.trim());
+    }
+    return [...new Set(files)];
+  }
+}
+
 export async function merge(repo: string, branch: string, message: string): Promise<string> {
   const dirty = await git(repo, 'status', '--porcelain', '--untracked-files=no');
   if (dirty) throw new Error(`主线工作区有未提交改动，拒绝合并：\n${dirty}`);
-  await git(repo, '-c', 'user.name=fan-factory', '-c', 'user.email=factory@localhost', 'merge', '--no-ff', '-m', message, branch);
+  // 先试合并：有冲突就不动主线（曾经冲突标记留在主线工作区，面板直接读到坏的 app.js）
+  const conflicts = await mergeConflicts(repo, branch);
+  if (conflicts.length) throw new MergeConflictError(conflicts);
+  try {
+    await git(repo, '-c', 'user.name=fan-factory', '-c', 'user.email=factory@localhost', 'merge', '--no-ff', '-m', message, branch);
+  } catch (e) {
+    await git(repo, 'merge', '--abort').catch(() => {}); // 无论如何不把半截合并留在主线
+    throw e;
+  }
   return git(repo, 'rev-parse', 'HEAD');
+}
+
+/** 在本单 worktree 里把最新主线合进来；冲突标记只出现在本单分支上，返回冲突文件 */
+export async function beginConflictMerge(repo: string, worktree: string): Promise<{ files: string[]; mainHead: string }> {
+  const main = await mainBranch(repo);
+  const mainHead = await git(repo, 'rev-parse', main);
+  try {
+    await git(worktree, '-c', 'user.name=fan-factory', '-c', 'user.email=factory@localhost', 'merge', '--no-ff', '--no-commit', main);
+  } catch {
+    // 有冲突时 git 以非零退出，属预期
+  }
+  const out = await git(worktree, 'diff', '--name-only', '--diff-filter=U');
+  return { files: out ? out.split('\n') : [], mainHead };
 }
 
 export async function removeWorktree(repo: string, worktree: string) {

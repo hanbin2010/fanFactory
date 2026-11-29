@@ -10,7 +10,8 @@ import { join } from 'node:path';
 import { runClaude } from './claude.ts';
 import { contractGate, reportStatus, runChecks } from './checks.ts';
 import { CONTRACTS, LAW, LESSONS, loadConfig } from './config.ts';
-import { commitAll, diff, ensureWorktree, merge, removeWorktree, repoProblem } from './git.ts';
+import { discussProblem } from './discuss.ts';
+import { beginConflictMerge, commitAll, diff, ensureWorktree, merge, MergeConflictError, removeWorktree, repoProblem } from './git.ts';
 import { notify } from './notify.ts';
 import { stopPreview } from './preview.ts';
 import { coldVerifierPolicy, managerPolicy, PROFILES, type Profile, settingsFor, workerPolicy } from './policy.ts';
@@ -169,7 +170,7 @@ async function runManager(id: string) {
     prompt: managerPrompt(o, dir, task.kind, { ...task.payload, max_attempts: cfg().maxAttempts }),
     sessionId,
     resume: false,
-    settings: settingsFor(managerPolicy(dir, o.repo, o.git?.worktree), policyFile),
+    sandbox: settingsFor(managerPolicy(dir, o.repo, o.git?.worktree), policyFile),
     appendSystemPrompt: law('AGENTS.md'),
     jsonSchema: MANAGER_SCHEMA,
     addDirs: [o.repo, LAW, CONTRACTS, LESSONS, ...(o.git ? [o.git.worktree] : [])],
@@ -264,6 +265,8 @@ async function handleManager(id: string, task: ManagerTask, out: any): Promise<s
       if (!existsSync(expected)) return `契约草稿不在指定路径 ${expected}`;
       const kind = out.kind as ContractKind;
       if (!kind) return 'draft_contract 缺少 kind';
+      const discuss = discussProblem({ discuss_first: o.discuss_first, hasUserAnswer: !!task.payload.user_answer, postProbe: !!task.payload.post_probe, kind });
+      if (discuss) return discuss;
       if (task.payload.post_probe && kind === 'probe') return '探针完成后必须起草交付契约（delivery/small），继续探请用 ask_user 让签字人选出口';
       let taskType = out.task_type as TaskType | undefined;
       if (kind === 'small') {
@@ -451,7 +454,7 @@ async function startWorker(id: string) {
     prompt: workerPrompt(store.get(id)!, instr.file, reportFile),
     sessionId,
     resume: false,
-    settings: settingsFor(policy, policyFile),
+    sandbox: settingsFor(policy, policyFile),
     appendSystemPrompt: law('WORKER.md'),
     addDirs: [dir, CONTRACTS],
     model: cfg().workerModel,
@@ -576,7 +579,7 @@ async function coldVerify(id: string): Promise<{ pass: boolean; failed_items: st
     prompt: coldPrompt(o, diffFile, checksFile, outFile, o.runs.at(-1)!.report_file),
     sessionId: randomUUID(),
     resume: false,
-    settings: settingsFor(coldVerifierPolicy(dir, o.git!.worktree, outFile), policyFile),
+    sandbox: settingsFor(coldVerifierPolicy(dir, o.git!.worktree, outFile), policyFile),
     appendSystemPrompt: law('COLD-VERIFIER.md'),
     jsonSchema: COLD_SCHEMA,
     addDirs: [CONTRACTS, o.git!.worktree],
@@ -745,6 +748,21 @@ export async function userAction(id: string, action: string, body: { text?: stri
         });
         store.event(id, 'merged', 'user', `终验通过并合并（${commit.slice(0, 8)}）${text ? `：${text}` : ''}`);
       } catch (e) {
+        if (e instanceof MergeConflictError) {
+          // 冲突不让订单卡死：在本单 worktree 里合入最新主线，带着冲突退回返工
+          await stopPreview(id);
+          const { files, mainHead } = await beginConflictMerge(o.repo, o.git!.worktree);
+          store.update(id, (x) => {
+            x.git!.base = mainHead; // 之后的 diff/检查以最新主线为基线
+            x.attempts = 0;
+            queueTask(x, 'rework', {
+              failed_items: [`与主线冲突，需合并双方改动：${files.join(', ')}`],
+              conflict_files: files,
+            });
+          });
+          store.event(id, 'merge_conflict', 'scheduler', `终验合并时与主线冲突（${files.join(', ')}）。主线未改动；已在本单分支合入最新主线，退回返工解决冲突，完成后重新验收`);
+          return;
+        }
         store.event(id, 'merge_failed', 'scheduler', `合并失败：${(e as Error).message}`);
         throw new Error(`合并失败：${(e as Error).message}`);
       }
@@ -820,7 +838,7 @@ export async function distill(): Promise<void> {
       prompt,
       sessionId: randomUUID(),
       resume: false,
-      settings: settingsFor(pol, policyFile),
+      sandbox: settingsFor(pol, policyFile),
       appendSystemPrompt: law('AGENTS.md'),
       jsonSchema: DISTILL_SCHEMA,
       model: cfg().managerModel,
