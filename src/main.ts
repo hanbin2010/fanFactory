@@ -14,6 +14,7 @@ if (noScheduler && !process.env.FACTORY_DATA) {
 
 const cfg = loadConfig();
 store.load();
+store.migrateLessons();
 console.log(`[factory] 订单 ${store.list().length} 个；配置 ${configPath()}；签字人 ${cfg.signerName}`);
 if (noScheduler) console.log('[factory] 调度器已禁用（FACTORY_NO_SCHEDULER=1），只起面板');
 else start();

@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFile
 import { join } from 'node:path';
 import { saveImages, type ParsedImage } from './attachments.ts';
 import { DATA, LESSONS, LAW, ORDERS } from './config.ts';
+import { migrateScopes } from './lessons.ts';
 import type { Lesson, Order, OrderEvent, Whitelist } from './types.ts';
 
 export const now = () => new Date().toISOString();
@@ -97,6 +98,12 @@ class Store extends EventEmitter {
     return existsSync(this.lessonsPath) ? JSON.parse(readFileSync(this.lessonsPath, 'utf8')) : [];
   }
 
+  /** 旧教训补上适用范围（按证据订单的仓库收窄），启动时调用一次 */
+  migrateLessons() {
+    const all = this.lessons();
+    if (migrateScopes(all, (id) => this.orders.get(id)?.repo)) this.saveLessons(all);
+  }
+
   saveLessons(all: Lesson[]) {
     atomicWrite(this.lessonsPath, JSON.stringify(all, null, 2) + '\n');
     // 已签字规则同时渲染成一份人读的规则库
@@ -106,7 +113,7 @@ class Store extends EventEmitter {
       '',
       ...approved.map(
         (l) =>
-          `## ${l.id}（${l.kind === 'default_acceptance' ? '默认验收项' : '规则'}｜${l.task_type}｜${l.audience}）\n- 触发条件：${l.trigger}\n- 规则：${l.rule}\n- 证据订单：${l.evidence_orders.join(', ')}\n- 签字：${l.signed_by} ${l.signed_at?.slice(0, 10)}｜复核日期：${l.review_by}\n`,
+          `## ${l.id}（${l.kind === 'default_acceptance' ? '默认验收项' : '规则'}｜${l.task_type}｜${l.audience}｜${l.scope === 'repo' ? `仅限 ${l.repo}` : '通用'}）\n- 触发条件：${l.trigger}\n- 规则：${l.rule}\n- 证据订单：${l.evidence_orders.join(', ')}\n- 签字：${l.signed_by} ${l.signed_at?.slice(0, 10)}｜复核日期：${l.review_by}\n`,
       ),
     ].join('\n');
     atomicWrite(join(LESSONS, 'rules.md'), md);

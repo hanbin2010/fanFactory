@@ -441,10 +441,10 @@ $('#main').addEventListener('click', async (e) => {
 function lessonCard(l) {
   const st = I18N.has(`ls.status.${l.status}`) ? t(`ls.status.${l.status}`) : undefined;
   return `<div class="lesson" data-lid="${esc(l.id)}">
-    <div class="lh"><span class="badge ${l.status === 'approved' ? 'DONE' : l.status === 'candidate' ? 'WAITING_USER' : 'CANCELLED'}">${st}</span><span>${l.kind === 'default_acceptance' ? t('ls.kind.default') : t('ls.kind.rule')}</span><span>${l.task_type}</span><span>${l.audience === 'worker' ? t('ls.aud.worker') : t('ls.aud.manager')}</span><span>${t('ls.evidence')} ${l.evidence_orders.map((x) => `<a href="#/order/${esc(x)}">${esc(x)}</a>`).join(' ')}</span>${l.review_by ? `<span>${t('ls.review', { d: esc(l.review_by) })}</span>` : ''}</div>
+    <div class="lh"><span class="badge ${l.status === 'approved' ? 'DONE' : l.status === 'candidate' ? 'WAITING_USER' : 'CANCELLED'}">${st}</span><span>${l.kind === 'default_acceptance' ? t('ls.kind.default') : t('ls.kind.rule')}</span><span>${l.task_type}</span><span>${l.audience === 'worker' ? t('ls.aud.worker') : t('ls.aud.manager')}</span><span class="scope ${l.scope === 'repo' ? 'repo' : 'all'}" title="${esc(l.repo || '')}">${l.scope === 'repo' ? t('ls.scope.repo', { r: esc((l.repo || '').split('/').filter(Boolean).pop() || '?') }) : t('ls.scope.all')}</span><span>${t('ls.evidence')} ${l.evidence_orders.map((x) => `<a href="#/order/${esc(x)}">${esc(x)}</a>`).join(' ')}</span>${l.review_by ? `<span>${t('ls.review', { d: esc(l.review_by) })}</span>` : ''}</div>
     <div class="rule"><b>${t('ls.when')}</b> ${esc(l.trigger)}<br><b>${t('ls.then')}</b> ${esc(l.rule)}</div>
     ${l.note ? `<div class="muted" style="font-size:12.5px">${esc(l.note)}</div>` : ''}
-    <div class="actions">${l.status === 'candidate' ? `<button class="btn small primary" data-lact="approve">${t('ls.approve')}</button><button class="btn small" data-lact="edit">${t('ls.edit')}</button><button class="btn small" data-lact="reject">${t('ls.reject')}</button>` : ''}${l.status === 'approved' ? `<button class="btn small" data-lact="retire">${t('ls.retire')}</button>` : ''}</div>
+    <div class="actions">${l.status === 'candidate' ? `<button class="btn small primary" data-lact="approve">${t('ls.approve')}</button><button class="btn small" data-lact="edit">${t('ls.edit')}</button><button class="btn small" data-lact="reject">${t('ls.reject')}</button>` : ''}${l.status === 'approved' ? `<button class="btn small" data-lact="retire">${t('ls.retire')}</button>` : ''}${l.status !== 'rejected' ? `<button class="btn small" data-lact="scope" data-scope="${l.scope === 'repo' ? 'all' : 'repo'}">${l.scope === 'repo' ? t('ls.toAll') : t('ls.toRepo')}</button>` : ''}</div>
   </div>`;
 }
 
@@ -472,6 +472,7 @@ document.addEventListener('click', async (e) => {
     const rule = prompt(t('pr.edit'), card.querySelector('.rule').innerText.split('\n').pop().replace(new RegExp(`^${t('ls.then')}\\s*`), ''));
     if (rule == null) return; body.rule = rule;
   }
+  if (act === 'scope') body.scope = b.dataset.scope;
   if (act === 'retire' || act === 'reject') { const n = prompt(t('pr.reason')); if (n == null) return; body.note = n || undefined; }
   try { await api(`/api/lessons/${lid}/action`, { method: 'POST', body }); toast(t('toast.updated')); route(); } catch (err) { toast(err.message, true); }
 });

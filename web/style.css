@@ -320,3 +320,8 @@ label .muted { font-weight: 400; }
 .att { cursor: zoom-in; }
 .thumb-x { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; padding: 0; line-height: 16px; text-align: center; font-size: 13px; border-radius: 50%; border: 1px solid var(--line); background: var(--panel-2); color: var(--muted); cursor: pointer; }
 .thumb-x:hover { color: var(--text); border-color: var(--muted); }
+
+/* 教训的适用范围 */
+.lesson .scope { padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); }
+.lesson .scope.all { color: var(--ok); border-color: var(--ok); }
+.lesson .scope.repo { color: var(--warn); border-color: var(--warn); }

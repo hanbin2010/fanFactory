@@ -5,6 +5,7 @@ import { imageNote } from './attachments.ts';
 import { LAW } from './config.ts';
 import { discussPromptNote } from './discuss.ts';
 import { PROFILE_DESC, repoConfig } from './policy.ts';
+import { applies } from './lessons.ts';
 import { store } from './store.ts';
 import type { Lesson, ManagerTaskKind, Order, TaskType } from './types.ts';
 
@@ -27,11 +28,13 @@ const candidateSchema = {
     kind: { type: 'string', enum: ['rule', 'default_acceptance'] },
     task_type: { type: 'string', enum: ['dev', 'doc', 'research', 'all'] },
     audience: { type: 'string', enum: ['manager', 'worker'] },
+    scope: { type: 'string', enum: ['all', 'repo'], description: 'all=换任何仓库都成立的通用规律；repo=只因这个仓库的结构/约定才成立' },
+    repo: { type: 'string', description: '定期提炼时 scope=repo 必填：适用的仓库路径（取证据订单所在仓库）' },
     trigger: str,
     rule: str,
     evidence_orders: strArr,
   },
-  required: ['kind', 'task_type', 'audience', 'trigger', 'rule', 'evidence_orders'],
+  required: ['kind', 'task_type', 'audience', 'scope', 'trigger', 'rule', 'evidence_orders'],
 };
 
 export const MANAGER_SCHEMA = {
@@ -80,11 +83,9 @@ export const DISTILL_SCHEMA = {
   required: ['judgment', 'candidates', 'retire_ids'],
 };
 
-export function rulesFor(taskType: TaskType | undefined, audience: Lesson['audience']): string {
+export function rulesFor(taskType: TaskType | undefined, audience: Lesson['audience'], repo: string): string {
   const today = new Date().toISOString().slice(0, 10);
-  const rules = store
-    .lessons()
-    .filter((l) => l.status === 'approved' && l.audience === audience && (l.task_type === 'all' || !taskType || l.task_type === taskType));
+  const rules = store.lessons().filter((l) => applies(l, { taskType, audience, repo }));
   if (!rules.length) return '（暂无）';
   return rules
     .map((l) => `- [${l.id}${l.review_by && l.review_by < today ? '｜已过复核日期，谨慎使用' : ''}] 当「${l.trigger}」时：${l.rule}`)
@@ -121,7 +122,7 @@ function header(o: Order, dir: string, phase: ManagerTaskKind): string {
     '',
     imageNote(o, 'manager'),
     `## 适用的已签字规则（厂长工位，${o.contract.task_type ?? '未定类型'}）`,
-    rulesFor(o.contract.task_type, 'manager'),
+    rulesFor(o.contract.task_type, 'manager', o.repo),
   ].join('\n');
 }
 
@@ -247,6 +248,7 @@ export function managerPrompt(o: Order, dir: string, kind: ManagerTaskKind, p: R
         `签字人在本单的全部介入（最硬的标签）：\n${userEvents.join('\n') || '（无）'}`,
         `本单尝试记录：\n${o.runs.map((r) => `- 第 ${r.n} 次：${r.outcome} ${r.outcome_detail ?? ''}`).join('\n')}`,
         `对账记录写到：${rf}`,
+        `每条候选都要判断 scope：换到任何仓库都成立的通用规律 → all；只因本仓库（${o.repo}）的目录结构、文件名、约定才成立 → repo（会只对这个仓库生效）。拿不准就选 repo。`,
         `已有规则库：${join(dir, '..', '..', 'lessons', 'rules.md')}（避免提重复的候选）`,
       );
       break;
@@ -271,7 +273,7 @@ export function workerPrompt(o: Order, instructionFile: string, reportFile: stri
     '先读契约，再读指令，然后开工。',
     '',
     imageNote(o, 'worker'),
-    `## 适用的已签字规则（工人工位）\n${rulesFor(o.contract.task_type, 'worker')}`,
+    `## 适用的已签字规则（工人工位）\n${rulesFor(o.contract.task_type, 'worker', o.repo)}`,
   ].join('\n');
 }
 

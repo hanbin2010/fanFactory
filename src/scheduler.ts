@@ -17,6 +17,7 @@ import { stopPreview } from './preview.ts';
 import { coldVerifierPolicy, managerPolicy, PROFILES, type Profile, settingsFor, workerPolicy } from './policy.ts';
 import { ACTIONS_BY_PHASE, COLD_SCHEMA, coldPrompt, DISTILL_SCHEMA, MANAGER_SCHEMA, managerPrompt, workerPrompt } from './prompts.ts';
 import { saveImages, type ParsedImage } from './attachments.ts';
+import { candidateScope } from './lessons.ts';
 import { now, orderDir, sha256, store } from './store.ts';
 import type { ContractKind, Lesson, ManagerTask, ManagerTaskKind, Order, Status, TaskType, Waiting } from './types.ts';
 
@@ -381,6 +382,7 @@ async function handleManager(id: string, task: ManagerTask, out: any): Promise<s
         status: 'candidate',
         created_at: now(),
         evidence_orders: c.evidence_orders?.length ? c.evidence_orders : [id],
+        ...candidateScope({ scope: c.scope }, o.repo), // 仓库专属只能是本单仓库
       }));
       if (cands.length) store.saveLessons([...store.lessons(), ...cands]);
       store.update(id, (x) => {
@@ -794,7 +796,7 @@ export async function userAction(id: string, action: string, body: { text?: stri
 
 // ======================= 学习回路 =======================
 
-export function lessonAction(lid: string, action: string, body: { rule?: string; trigger?: string; note?: string }) {
+export function lessonAction(lid: string, action: string, body: { rule?: string; trigger?: string; note?: string; scope?: string }) {
   const all = store.lessons();
   const l = all.find((x) => x.id === lid);
   if (!l) throw new Error('教训不存在');
@@ -808,6 +810,14 @@ export function lessonAction(lid: string, action: string, body: { rule?: string;
     l.signed_by = signer;
     l.signed_at = now();
     l.review_by = new Date(Date.now() + 90 * 86400_000).toISOString().slice(0, 10);
+  } else if (action === 'scope') {
+    // 签字人改适用范围：仅限仓库时取原仓库，没有就取证据订单的仓库
+    if (body.scope === 'all') Object.assign(l, { scope: 'all', repo: undefined });
+    else {
+      const repo = l.repo ?? l.evidence_orders.map((x) => store.get(x)?.repo).find(Boolean);
+      if (!repo) throw new Error('找不到这条教训对应的仓库，无法设为仅限本仓库');
+      Object.assign(l, { scope: 'repo', repo });
+    }
   } else if (action === 'reject' || action === 'retire') {
     l.status = 'rejected';
     l.note = body.note ?? (action === 'retire' ? '签字人退役' : '签字人驳回');
@@ -827,7 +837,7 @@ export async function distill(): Promise<void> {
     const reconciles = store
       .list()
       .filter((o) => o.reconcile_file && existsSync(o.reconcile_file))
-      .map((o) => `- ${o.id}「${o.title}」：${o.reconcile_file}`);
+      .map((o) => `- ${o.id}「${o.title}」（仓库 ${o.repo}）：${o.reconcile_file}`);
     const dir = LESSONS;
     const policyFile = join(dir, `policy-distill-${Date.now()}.json`);
     const pol = managerPolicy(dir, dir);
@@ -840,6 +850,7 @@ export async function distill(): Promise<void> {
       '任务：',
       '1. 找跨订单反复出现的形状（单次的是轶事，不提）；把重复的候选合并成一条新候选（evidence_orders 合并）。',
       '2. 签字人反复临时补的验收点 → kind=default_acceptance。',
+      '每条候选判断 scope：通用规律 → all；只因某个仓库的结构/约定才成立 → repo，并在 repo 字段填那个仓库的路径（对账记录后面标了仓库）。跨仓库合并时，只有各仓库都成立才能标 all。',
       '3. 防漂移：检查已签字规则是否与新证据冲突、是否会对过去的好订单帮倒忙；建议退役的列进 retire_ids。',
       '只输出结构化结果，不写文件。',
     ].join('\n\n');
@@ -858,8 +869,17 @@ export async function distill(): Promise<void> {
     });
     if (!res.ok || !res.structured) throw new Error(res.error ?? '提炼失败');
     const all = store.lessons();
+    const knownRepos = [...new Set(store.list().map((o) => o.repo))];
     for (const c of res.structured.candidates ?? []) {
-      all.push({ ...c, id: `L-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, status: 'candidate', created_at: now(), note: '定期提炼' });
+      const evidenceRepo = (c.evidence_orders ?? []).map((x: string) => store.get(x)?.repo).find(Boolean);
+      all.push({
+        ...c,
+        ...candidateScope(c, evidenceRepo, knownRepos),
+        id: `L-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        status: 'candidate',
+        created_at: now(),
+        note: '定期提炼',
+      });
     }
     for (const rid of res.structured.retire_ids ?? []) {
       const l = all.find((x) => x.id === rid);

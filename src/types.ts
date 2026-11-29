@@ -157,6 +157,9 @@ export interface Lesson {
   /** 适用范围：dev / doc / research / all，以及 manager / worker 工位 */
   task_type: TaskType | 'all';
   audience: 'manager' | 'worker';
+  /** 适用仓库：all = 通用；repo = 仅限 repo 字段指定的仓库 */
+  scope?: 'all' | 'repo';
+  repo?: string;
   trigger: string;
   rule: string;
   evidence_orders: string[];
