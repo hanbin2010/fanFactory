@@ -87,9 +87,19 @@ export function rulesFor(taskType: TaskType | undefined, audience: Lesson['audie
   const today = new Date().toISOString().slice(0, 10);
   const rules = store.lessons().filter((l) => applies(l, { taskType, audience, repo }));
   if (!rules.length) return '（暂无）';
-  return rules
-    .map((l) => `- [${l.id}${l.review_by && l.review_by < today ? '｜已过复核日期，谨慎使用' : ''}] 当「${l.trigger}」时：${l.rule}`)
-    .join('\n');
+  const line = (l: Lesson) => `- [${l.id}${l.review_by && l.review_by < today ? '｜已过复核日期，谨慎使用' : ''}] 触发：「${l.trigger}」→ ${l.rule}`;
+  const plain = rules.filter((l) => l.kind !== 'default_acceptance');
+  const acc = rules.filter((l) => l.kind === 'default_acceptance');
+  const out: string[] = [];
+  if (plain.length) out.push(`### 规则（照做）\n${plain.map(line).join('\n')}`);
+  if (acc.length) {
+    out.push(
+      audience === 'manager'
+        ? `### 默认验收项（起草契约时逐条判断：触发条件是否对得上、工人环境是否做得到；在附件「验收」里写采纳/改写/不适用及原因，签字页「套用的教训」列编号。不许照抄）\n${acc.map(line).join('\n')}`
+        : `### 默认验收项\n${acc.map(line).join('\n')}`,
+    );
+  }
+  return out.join('\n\n');
 }
 
 function header(o: Order, dir: string, phase: ManagerTaskKind): string {

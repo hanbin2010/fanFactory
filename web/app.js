@@ -699,9 +699,21 @@ async function renderLessons() {
   const cand = lessons.filter((l) => l.status === 'candidate');
   const appr = lessons.filter((l) => l.status === 'approved');
   const rej = lessons.filter((l) => l.status === 'rejected');
+  // 按条件注入后，同一工位、同一仓库一次最多会注入多少条：通用的 + 该仓库专属的。超过上限就提醒清理（不截断，避免悄悄丢规则）
+  const LESSON_CAP = 10;
+  const repos = [...new Set(appr.filter((l) => l.scope === 'repo' && l.repo).map((l) => l.repo))];
+  const over = [];
+  for (const aud of ['manager', 'worker']) {
+    const common = appr.filter((l) => l.audience === aud && l.scope !== 'repo').length;
+    for (const r of repos.length ? repos : [null]) {
+      const n = common + appr.filter((l) => l.audience === aud && l.scope === 'repo' && l.repo === r).length;
+      if (n > LESSON_CAP) over.push(t('ls.over.item', { aud: aud === 'worker' ? t('ls.aud.worker') : t('ls.aud.manager'), r: esc(r ? r.split('/').filter(Boolean).pop() : t('ls.scope.all')), n }));
+    }
+  }
   $('#main').innerHTML = `<div class="panel" style="max-width:980px">
     <div class="dh"><div><h1>${t('ls.title')}</h1><p class="muted">${t('ls.intro')}</p></div>
     <button class="btn" id="distill" ${distilling ? 'disabled' : ''}>${distilling ? t('ls.distilling') : t('ls.distill')}</button></div>
+    ${over.length ? `<div class="pkg" style="border:1px solid var(--amber-line);background:var(--amber-bg);border-radius:10px;padding:10px 14px;margin:12px 0;font-size:13px"><b style="color:var(--amber)">${t('ls.over.title', { cap: LESSON_CAP })}</b><br>${over.join('<br>')}</div>` : ''}
     <h3>${t('ls.cand')}（${cand.length}）</h3>${cand.map(lessonCard).join('') || `<p class="muted">${t('ls.empty')}</p>`}
     <h3>${t('ls.rules')}（${appr.length}）</h3>${appr.map(lessonCard).join('') || `<p class="muted">${t('ls.empty')}</p>`}
     ${rej.length ? `<details><summary>${t('ls.status.rejected')}（${rej.length}）</summary>${rej.map(lessonCard).join('')}</details>` : ''}</div>`;

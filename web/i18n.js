@@ -174,6 +174,8 @@
     'tr.nocalls': '没有工具调用',
     'tr.call.ok': '放行', 'tr.call.denied': '被拒', 'tr.call.unknown': '无审计记录',
 
+    'ls.over.title': '适用的已签字教训超过 {cap} 条：注入太多会稀释重点，建议点「定期提炼」合并或退役一部分',
+    'ls.over.item': '{aud} · {r}：{n} 条',
     // 总览改版（首页 / Dashboard / Trace）
     'nav.dashboard': '总览',
     'side.title': '订单',
@@ -436,6 +438,8 @@
     'tr.nocalls': 'ツール呼び出しなし',
     'tr.call.ok': '許可', 'tr.call.denied': '拒否', 'tr.call.unknown': '監査記録なし',
 
+    'ls.over.title': '適用される署名済み教訓が {cap} 件を超えています。注入が多いと要点が薄まるため、「定期精製」で統合・廃止を検討してください',
+    'ls.over.item': '{aud} · {r}：{n} 件',
     // 总览改版（首页 / Dashboard / Trace）
     'nav.dashboard': '概要',
     'side.title': '注文',
