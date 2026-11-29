@@ -93,7 +93,8 @@ export function managerPolicy(orderDir: string, repo: string, worktree?: string)
     readRoots: [orderDir, repo, ...(worktree ? [worktree] : []), LAW, CONTRACTS, LESSONS, join(ROOT, 'contract-templates.md')],
     writeRoots: [orderDir],
     writeFiles: [],
-    denyWrite: [join(orderDir, 'order.json'), join(orderDir, 'policy-'), join(orderDir, 'logs')],
+    // attachments/ 对厂长只读（可 Read 看图，不可改写）
+    denyWrite: [join(orderDir, 'order.json'), join(orderDir, 'policy-'), join(orderDir, 'logs'), join(orderDir, 'attachments')],
     bashPrefixes: READONLY_BASH,
     tools: [],
   };

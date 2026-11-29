@@ -100,6 +100,8 @@ export interface Order {
   requirement: string;
   source?: string;
   pointers?: string;
+  /** 下单时附的图片文件名（服务端生成，存于本单目录 attachments/） */
+  requirement_images?: string[];
   repo: string;
   important: boolean;
   /** 先讨论，不要直接起草：分诊只能探针契约或 ask_user（缺省 = false，老订单无此字段） */

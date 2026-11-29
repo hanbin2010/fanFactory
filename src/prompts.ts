@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { imageNote } from './attachments.ts';
 import { LAW } from './config.ts';
 import { discussPromptNote } from './discuss.ts';
 import { PROFILE_DESC, repoConfig } from './policy.ts';
@@ -118,6 +119,7 @@ function header(o: Order, dir: string, phase: ManagerTaskKind): string {
     o.source ? `\n来源/票号：${o.source}` : '',
     o.pointers ? `\n相关文件指针：${o.pointers}` : '',
     '',
+    imageNote(o, 'manager'),
     `## 适用的已签字规则（厂长工位，${o.contract.task_type ?? '未定类型'}）`,
     rulesFor(o.contract.task_type, 'manager'),
   ].join('\n');
@@ -268,6 +270,7 @@ export function workerPrompt(o: Order, instructionFile: string, reportFile: stri
     '',
     '先读契约，再读指令，然后开工。',
     '',
+    imageNote(o, 'worker'),
     `## 适用的已签字规则（工人工位）\n${rulesFor(o.contract.task_type, 'worker')}`,
   ].join('\n');
 }

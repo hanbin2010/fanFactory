@@ -16,6 +16,7 @@ import { notify } from './notify.ts';
 import { stopPreview } from './preview.ts';
 import { coldVerifierPolicy, managerPolicy, PROFILES, type Profile, settingsFor, workerPolicy } from './policy.ts';
 import { ACTIONS_BY_PHASE, COLD_SCHEMA, coldPrompt, DISTILL_SCHEMA, MANAGER_SCHEMA, managerPrompt, workerPrompt } from './prompts.ts';
+import { saveImages, type ParsedImage } from './attachments.ts';
 import { now, orderDir, sha256, store } from './store.ts';
 import type { ContractKind, Lesson, ManagerTask, ManagerTaskKind, Order, Status, TaskType, Waiting } from './types.ts';
 
@@ -598,9 +599,14 @@ async function coldVerify(id: string): Promise<{ pass: boolean; failed_items: st
 
 // ======================= 签字人动作（网页 → 调度器） =======================
 
-export async function userAction(id: string, action: string, body: { text?: string; option?: string }): Promise<void> {
+/** images 必须已由 parseImages 校验；只有「回复类」分支（契约打回/回复、问答、终验不通过）才会落盘并记入事件 */
+export async function userAction(id: string, action: string, body: { text?: string; option?: string; images?: ParsedImage[] }): Promise<void> {
   const o = store.get(id);
   if (!o) throw new Error('订单不存在');
+  const imgData = (): { images: string[] } | undefined => {
+    const names = saveImages(id, body.images ?? []);
+    return names.length ? { images: names } : undefined;
+  };
   const signer = cfg().signerName;
   const text = (body.text ?? '').trim();
   const answer = [body.option, text].filter(Boolean).join('｜');
@@ -694,8 +700,9 @@ export async function userAction(id: string, action: string, body: { text?: stri
     }
     if (action === 'reject' || action === 'respond') {
       if (!text) throw new Error('打回/回复需要写明意见');
+      const data = imgData();
       store.update(id, (x) => queueTask(x, 'triage', { feedback: text }));
-      store.event(id, 'contract_rejected', 'user', `契约打回重拟：${text}`);
+      store.event(id, 'contract_rejected', 'user', `契约打回重拟：${text}`, data);
       return;
     }
   }
@@ -723,16 +730,18 @@ export async function userAction(id: string, action: string, body: { text?: stri
     // 选了「取消订单」选项就直接取消，不再转给厂长（厂长没有取消动作，只会再问一遍）
     if (body.option && /^取消订单/.test(body.option)) return userAction(id, 'cancel', { text: text || '在升级/提问卡上选择了取消订单' });
     if (/修改契约|打回重拟/.test(answer)) {
+      const data = imgData();
       store.update(id, (x) => queueTask(x, 'triage', { feedback: answer }));
-      store.event(id, 'user_answer', 'user', `签字人：${answer}（转入重拟契约）`);
+      store.event(id, 'user_answer', 'user', `签字人：${answer}（转入重拟契约）`, data);
       return;
     }
     const kind = w.resume_kind ?? 'triage';
+    const data = imgData();
     store.update(id, (x) => {
       if (w.type === 'escalation') x.attempts = 0; // 签字人介入后额度重置
       queueTask(x, kind, { ...(w.resume_payload ?? {}), user_answer: answer });
     });
-    store.event(id, 'user_answer', 'user', `签字人回答：${answer}`);
+    store.event(id, 'user_answer', 'user', `签字人回答：${answer}`, data);
     return;
   }
 
@@ -771,11 +780,12 @@ export async function userAction(id: string, action: string, body: { text?: stri
     if (action === 'reject' || action === 'respond') {
       if (!text) throw new Error('终验不通过时请写明具体哪条没过');
       await stopPreview(id); // 返工会改 worktree，先停预览
+      const data = imgData();
       store.update(id, (x) => {
         x.attempts = 0;
         queueTask(x, 'rework', { failed_items: [`签字人终验不通过：${text}`], feedback: text });
       });
-      store.event(id, 'final_rejected', 'user', `终验不通过：${text}`);
+      store.event(id, 'final_rejected', 'user', `终验不通过：${text}`, data);
       return;
     }
   }
